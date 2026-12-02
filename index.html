@@ -1,0 +1,3312 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <!-- Viewport adaptativo sin bloqueo de zoom para accesibilidad móvil y soporte de áreas seguras (notch / Dynamic Island) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b141a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Dólar Hoy & Libro Diario Cambiario SQLite</title>
+
+    <!-- Motor SQLite compilado a WebAssembly (sql.js) para base de datos relacional en cliente -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+
+    <style>
+        /* ==========================================================================
+           1. VARIABLES DE DISEÑO, TIPOGRAFÍA FLUIDA (CLAMP) Y SOPORTE DE TEMAS
+              - Escala automáticamente desde pantallas compactas (320px) hasta monitores 4K.
+              - Respeta los márgenes físicos de dispositivos móviles (env(safe-area-inset-*)).
+           ========================================================================== */
+        :root, [data-theme="dark"] {
+            --bg-body: #0b141a;
+            --bg-header: rgba(11, 20, 26, 0.92);
+            --bg-card: #111b21;
+            --bg-card-elevated: #182229;
+            --bg-input: #182229;
+            --bg-pill-active: rgba(37, 211, 102, 0.18);
+            --text-main: #e9edef;
+            --text-muted: #8696a0;
+            --border-color: #222e35;
+            --shadow-card: 0 4px 14px rgba(0, 0, 0, 0.28);
+
+            --wa-green: #25d366;
+            --wa-teal: #00a884;
+            --wa-teal-dark: #005c4b;
+
+            /* Colores semánticos por tipo de cotización */
+            --c-oficial: #25d366;
+            --c-blue: #53bdeb;
+            --c-ccl: #ffd279;
+            --c-mep: #ff9f43;
+            --c-turista: #2ecc71;
+            --c-cripto: #a55eea;
+
+            --accent-blue: #53bdeb;
+            --accent-green: #25d366;
+            --accent-red: #f15c6d;
+            --accent-amber: #ffd279;
+
+            /* Altura adaptativa de navegación y márgenes seguros */
+            --nav-height: 68px;
+            --safe-top: env(safe-area-inset-top, 0px);
+            --safe-bottom: env(safe-area-inset-bottom, 0px);
+            --safe-left: env(safe-area-inset-left, 0px);
+            --safe-right: env(safe-area-inset-right, 0px);
+        }
+
+        [data-theme="light"] {
+            --bg-body: #f0f2f5;
+            --bg-header: rgba(255, 255, 255, 0.94);
+            --bg-card: #ffffff;
+            --bg-card-elevated: #f5f6f6;
+            --bg-input: #f0f2f5;
+            --bg-pill-active: rgba(0, 168, 132, 0.15);
+            --text-main: #111b21;
+            --text-muted: #667781;
+            --border-color: #e2e8f0;
+            --shadow-card: 0 2px 8px rgba(11, 20, 26, 0.06);
+
+            --wa-green: #00a884;
+            --wa-teal: #008069;
+            --wa-teal-dark: #d9fdd3;
+
+            --c-oficial: #008069;
+            --c-blue: #027eb5;
+            --c-ccl: #b58105;
+            --c-mep: #c25e00;
+            --c-turista: #15803d;
+            --c-cripto: #7e22ce;
+
+            --accent-blue: #027eb5;
+            --accent-green: #008069;
+            --accent-red: #d93025;
+            --accent-amber: #b58105;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html {
+            scroll-behavior: smooth;
+            scroll-padding-top: calc(74px + var(--safe-top));
+        }
+
+        body {
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 92px);
+            padding-left: var(--safe-left);
+            padding-right: var(--safe-right);
+            line-height: 1.45;
+            overflow-x: hidden;
+            transition: background-color 0.2s ease, color 0.2s ease;
+        }
+
+        /* Contenedor fluido que se adapta desde móviles pequeños hasta pantallas anchas */
+        .container {
+            width: 100%;
+            max-width: 1180px;
+            margin: 0 auto;
+            padding: 0 clamp(10px, 3vw, 20px);
+        }
+
+        /* ==========================================================================
+           2. CABECERA SUPERIOR STICKY CON GLASSMORPHISM Y MENÚ DESPLEGABLE
+           ========================================================================== */
+        .app-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 90;
+            background-color: var(--bg-header);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-bottom: 1px solid var(--border-color);
+            padding: calc(10px + var(--safe-top)) clamp(12px, 3vw, 20px) 10px;
+            margin-bottom: 12px;
+        }
+
+        .topbar-inner {
+            max-width: 1180px;
+            margin: 0 auto;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .brand-box {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 0; /* Permite truncado limpio en pantallas de 320px */
+        }
+
+        .brand-avatar-ring {
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            padding: 2px;
+            background: linear-gradient(135deg, var(--wa-green), var(--wa-teal));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .brand-logo {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: var(--bg-card);
+            color: var(--wa-green);
+            font-weight: 800;
+            font-size: 1.2rem;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .header-title {
+            min-width: 0;
+        }
+
+        .header-title h1 {
+            font-size: clamp(0.98rem, 2.6vw, 1.2rem);
+            font-weight: 700;
+            color: var(--text-main);
+            letter-spacing: -0.2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .status-pills-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 5px;
+            margin-top: 2px;
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.7rem;
+            color: var(--wa-green);
+            font-weight: 600;
+        }
+
+        .status-pill.offline {
+            color: var(--accent-amber);
+        }
+
+        .status-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background-color: currentColor;
+            flex-shrink: 0;
+        }
+
+        .status-sep {
+            color: var(--text-muted);
+            font-size: 0.7rem;
+        }
+
+        .topbar-controls {
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            position: relative;
+            flex-shrink: 0;
+        }
+
+        /* Áreas táctiles mínimas de 42x42px según estándares WCAG / Apple HIG */
+        .icon-btn-clean {
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            border: none;
+            background: transparent;
+            color: var(--text-main);
+            font-size: 1.15rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transition: background-color 0.15s ease, transform 0.1s ease;
+        }
+
+        .icon-btn-clean:hover, .icon-btn-clean:active {
+            background-color: var(--bg-card-elevated);
+            transform: scale(0.95);
+        }
+
+        .overflow-menu {
+            position: absolute;
+            top: 48px;
+            right: 0;
+            width: min(240px, 85vw);
+            background: var(--bg-card-elevated);
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            padding: 6px;
+            box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55);
+            display: none;
+            z-index: 200;
+        }
+
+        .overflow-menu.open {
+            display: block;
+            animation: fadeDrop 0.16s ease-out;
+        }
+
+        @keyframes fadeDrop {
+            from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .overflow-item {
+            width: 100%;
+            background: transparent;
+            border: none;
+            color: var(--text-main);
+            padding: 12px 12px;
+            border-radius: 10px;
+            font-size: 0.88rem;
+            font-weight: 500;
+            text-align: left;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-height: 44px;
+            transition: background-color 0.15s;
+        }
+
+        .overflow-item:hover, .overflow-item:active {
+            background: rgba(255, 255, 255, 0.08);
+        }
+
+        .overflow-item.danger {
+            color: var(--accent-red);
+        }
+
+        /* ==========================================================================
+           3. FILTRO DE PÍLDORAS HORIZONTALES CON SCROLL TÁCTIL FLUIDO
+           ========================================================================== */
+        .filter-chips-bar {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            padding: 2px 0 12px 0;
+            scrollbar-width: none;
+            -webkit-overflow-scrolling: touch;
+            scroll-snap-type: x proximity;
+        }
+
+        .filter-chips-bar::-webkit-scrollbar {
+            display: none;
+        }
+
+        .ui-chip {
+            background: var(--bg-card-elevated);
+            color: var(--text-muted);
+            border: 1px solid transparent;
+            border-radius: 999px;
+            padding: 8px 15px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            min-height: 36px;
+            scroll-snap-align: start;
+            transition: all 0.15s ease;
+        }
+
+        .ui-chip.active {
+            background: var(--bg-pill-active);
+            color: var(--wa-green);
+            border-color: rgba(37, 211, 102, 0.3);
+        }
+
+        /* ==========================================================================
+           4. PIZARRA DE COTIZACIONES EN TIEMPO REAL (ADAPTABLE 1 A 2 COLUMNAS)
+           ========================================================================== */
+        .rates-section {
+            margin-bottom: 16px;
+        }
+
+        .rates-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+            padding: 0 2px;
+        }
+
+        .rates-toolbar-title {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-muted);
+        }
+
+        .rates-list-container {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            overflow: hidden;
+            box-shadow: var(--shadow-card);
+        }
+
+        @media (min-width: 768px) {
+            .rates-list-container {
+                display: grid;
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        .rate-row-card {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 13px 14px;
+            border-bottom: 1px solid var(--border-color);
+            transition: background-color 0.15s ease;
+        }
+
+        .rate-row-card:last-child {
+            border-bottom: none;
+        }
+
+        @media (min-width: 768px) {
+            .rate-row-card:nth-child(odd) {
+                border-right: 1px solid var(--border-color);
+            }
+            .rate-row-card:nth-last-child(-n+2) {
+                border-bottom: none;
+            }
+        }
+
+        .rate-row-card:hover {
+            background-color: var(--bg-card-elevated);
+        }
+
+        .currency-avatar {
+            width: 46px;
+            height: 46px;
+            border-radius: 50%;
+            padding: 2px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .currency-avatar-inner {
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            background: var(--bg-card-elevated);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 0.82rem;
+            letter-spacing: -0.3px;
+        }
+
+        .rate-row-body {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .rate-row-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-bottom: 6px;
+            gap: 6px;
+        }
+
+        .rate-name {
+            font-size: 0.98rem;
+            font-weight: 600;
+            color: var(--text-main);
+        }
+
+        .rate-time-stamp {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+
+        /* Cápsulas interactivas táctiles (mínimo 42px alto) */
+        .rate-prices-inline {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .price-tap-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--bg-input);
+            border: 1px solid var(--border-color);
+            border-radius: 11px;
+            padding: 7px 11px;
+            min-height: 40px;
+            cursor: pointer;
+            user-select: none;
+            transition: border-color 0.15s, transform 0.1s, background-color 0.15s;
+        }
+
+        .price-tap-pill:hover, .price-tap-pill:active {
+            border-color: var(--wa-green);
+            background-color: var(--bg-card-elevated);
+            transform: scale(0.97);
+        }
+
+        .price-tap-label {
+            font-size: 0.73rem;
+            color: var(--text-muted);
+        }
+
+        .rate-big-number {
+            font-size: clamp(0.9rem, 2.4vw, 1rem);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .rate-var {
+            font-size: 0.72rem;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background: rgba(134, 150, 160, 0.12);
+        }
+
+        .rate-var.up { color: var(--wa-green); background: rgba(37, 211, 102, 0.14); }
+        .rate-var.down { color: var(--accent-red); background: rgba(241, 92, 109, 0.14); }
+        .rate-var.flat { color: var(--text-muted); }
+
+        /* Barra de acciones rápidas con wrap para pantallas ultra-estrechas (<340px) */
+        .quick-action-bar {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        @media (max-width: 350px) {
+            .quick-action-bar {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .qa-btn {
+            background: var(--bg-card);
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 10px 8px;
+            min-height: 44px;
+            font-weight: 600;
+            font-size: 0.8rem;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: border-color 0.15s, background-color 0.15s, transform 0.1s;
+        }
+
+        .qa-btn:hover, .qa-btn:active {
+            border-color: var(--wa-green);
+            background: var(--bg-card-elevated);
+            transform: scale(0.98);
+        }
+
+        .qa-icon {
+            font-size: 1.05rem;
+            line-height: 1;
+        }
+
+        /* ==========================================================================
+           5. MÓDULO DE GRÁFICO HISTÓRICO INTERACTIVO (TOUCH + MOUSE RESPONSIVO)
+           ========================================================================== */
+        .chart-section {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: clamp(12px, 3vw, 18px);
+            margin-bottom: 16px;
+            box-shadow: var(--shadow-card);
+        }
+
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .chart-title-group h2 {
+            font-size: clamp(0.95rem, 2.5vw, 1.08rem);
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .chart-controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            width: 100%;
+        }
+
+        @media (min-width: 768px) {
+            .chart-controls {
+                width: auto;
+                justify-content: flex-end;
+            }
+        }
+
+        .chart-pill-group {
+            display: inline-flex;
+            background: var(--bg-input);
+            padding: 3px;
+            border-radius: 999px;
+            border: 1px solid var(--border-color);
+            overflow-x: auto;
+            max-width: 100%;
+            scrollbar-width: none;
+        }
+
+        .chart-pill-group::-webkit-scrollbar {
+            display: none;
+        }
+
+        .chart-pill {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            padding: 6px 11px;
+            min-height: 32px;
+            font-size: 0.76rem;
+            font-weight: 700;
+            border-radius: 999px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s ease;
+        }
+
+        .chart-pill.active {
+            background: var(--wa-teal);
+            color: #ffffff;
+        }
+
+        .chart-stats-bar {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 8px;
+            margin-bottom: 12px;
+            background: var(--bg-input);
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
+        @media (min-width: 680px) {
+            .chart-stats-bar {
+                grid-template-columns: repeat(4, 1fr);
+            }
+        }
+
+        .chart-stat-item span:first-child {
+            display: block;
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+        }
+
+        .chart-stat-item strong {
+            font-size: clamp(0.84rem, 2.2vw, 0.94rem);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .canvas-container {
+            position: relative;
+            width: 100%;
+            height: clamp(215px, 34vh, 290px);
+            background: var(--bg-input);
+            border-radius: 12px;
+            overflow: hidden;
+            touch-action: pan-y; /* Permite scroll vertical fluido sin bloquear inspección horizontal */
+        }
+
+        #canvasHistoricoDolar {
+            width: 100%;
+            height: 100%;
+            display: block;
+            cursor: crosshair;
+        }
+
+        .chart-tooltip {
+            position: absolute;
+            pointer-events: none;
+            background: var(--bg-card-elevated);
+            border: 1px solid var(--wa-green);
+            color: var(--text-main);
+            padding: 8px 11px;
+            border-radius: 10px;
+            font-size: 0.78rem;
+            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+            display: none;
+            z-index: 20;
+            min-width: 155px;
+        }
+
+        /* ==========================================================================
+           6. PANEL DE MÉTRICAS Y BALANCE (KPI CARDS FLUIDOS)
+           ========================================================================== */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+
+        @media (max-width: 340px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (min-width: 768px) {
+            .dashboard-grid {
+                grid-template-columns: repeat(4, 1fr);
+                gap: 12px;
+            }
+        }
+
+        .metric-card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            padding: 13px 14px;
+            box-shadow: var(--shadow-card);
+        }
+
+        .metric-card h3 {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+
+        .metric-value {
+            font-size: clamp(1.08rem, 3vw, 1.44rem);
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
+            word-break: break-word;
+        }
+
+        .metric-sub {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            margin-top: 4px;
+        }
+
+        .text-green { color: var(--wa-green); }
+        .text-red { color: var(--accent-red); }
+        .text-amber { color: var(--accent-amber); }
+        .text-blue { color: var(--accent-blue); }
+
+        /* ==========================================================================
+           7. SECCIÓN DE OPERACIÓN Y SIMULADOR (SIN AUTO-ZOOM EN IOS: FONT-SIZE 16PX)
+           ========================================================================== */
+        .workspace {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 14px;
+            margin-bottom: 18px;
+        }
+
+        @media (min-width: 820px) {
+            .workspace {
+                grid-template-columns: 1fr 1fr;
+                gap: 16px;
+            }
+        }
+
+        .panel {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: clamp(14px, 3vw, 18px);
+            box-shadow: var(--shadow-card);
+        }
+
+        .panel h2 {
+            font-size: 1rem;
+            font-weight: 700;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .op-toggle {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 14px;
+            background: var(--bg-input);
+            padding: 4px;
+            border-radius: 999px;
+        }
+
+        .op-toggle-btn {
+            padding: 10px 8px;
+            border: none;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.85rem;
+            cursor: pointer;
+            background: transparent;
+            color: var(--text-muted);
+            transition: all 0.2s;
+            min-height: 44px;
+        }
+
+        .op-toggle-btn.active-venta {
+            background: var(--wa-green);
+            color: #0b141a;
+        }
+
+        .op-toggle-btn.active-compra {
+            background: var(--accent-blue);
+            color: #0b141a;
+        }
+
+        .form-row-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        @media (max-width: 380px) {
+            .form-row-2 {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .form-group {
+            margin-bottom: 12px;
+        }
+
+        .form-group label {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            margin-bottom: 5px;
+        }
+
+        .quick-chip {
+            color: var(--wa-green);
+            font-weight: 700;
+            cursor: pointer;
+            font-size: 0.78rem;
+            padding: 2px 6px;
+            border-radius: 6px;
+            background: rgba(37, 211, 102, 0.1);
+        }
+
+        /* 16px (1rem) evita que Safari en iPhone haga zoom automático al enfocar un campo */
+        .form-group input, .form-group select {
+            width: 100%;
+            padding: 11px 13px;
+            background-color: var(--bg-input);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            color: var(--text-main);
+            font-size: 1rem;
+            min-height: 46px;
+        }
+
+        .form-group input:focus, .form-group select:focus {
+            outline: none;
+            border-color: var(--wa-green);
+            box-shadow: 0 0 0 3px rgba(37, 211, 102, 0.15);
+        }
+
+        .sim-box {
+            background-color: var(--bg-input);
+            border-radius: 12px;
+            padding: 12px 14px;
+            margin-bottom: 14px;
+        }
+
+        .sim-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+            font-size: 0.85rem;
+            gap: 8px;
+        }
+
+        .sim-row span:last-child {
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sim-row:last-child {
+            margin-bottom: 0;
+            padding-top: 8px;
+            border-top: 1px solid var(--border-color);
+            font-weight: 700;
+            font-size: 0.94rem;
+        }
+
+        .status-badge {
+            display: block;
+            text-align: center;
+            padding: 12px;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 0.84rem;
+            margin-bottom: 14px;
+        }
+
+        .status-neutral { background: rgba(83, 189, 235, 0.14); color: var(--accent-blue); }
+        .status-ok { background: rgba(37, 211, 102, 0.15); color: var(--wa-green); }
+        .status-block { background: rgba(241, 92, 109, 0.15); color: var(--accent-red); }
+
+        .btn-submit {
+            width: 100%;
+            padding: 13px;
+            border: none;
+            border-radius: 999px;
+            font-size: 0.96rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: transform 0.15s, opacity 0.2s;
+            min-height: 48px;
+        }
+
+        .btn-submit:active:not(:disabled) { transform: scale(0.98); }
+        .btn-buy { background-color: var(--accent-blue); color: #0b141a; }
+        .btn-sell { background-color: var(--wa-green); color: #0b141a; }
+        .btn-submit:disabled {
+            background-color: var(--bg-card-elevated);
+            color: var(--text-muted);
+            cursor: not-allowed;
+        }
+
+        /* ==========================================================================
+           8. LIBRO DIARIO DE OPERACIONES (TARJETAS MÓVILES + TABLA DESKTOP)
+           ========================================================================== */
+        .history-section {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 16px;
+            padding: clamp(14px, 3vw, 18px);
+            box-shadow: var(--shadow-card);
+        }
+
+        .history-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+
+        .filter-controls {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .filter-controls select {
+            background: var(--bg-input);
+            color: var(--text-main);
+            border: 1px solid var(--border-color);
+            border-radius: 999px;
+            padding: 7px 13px;
+            font-size: 0.85rem;
+            min-height: 38px;
+        }
+
+        .desktop-table-wrap {
+            display: none;
+            overflow-x: auto;
+        }
+
+        @media (min-width: 820px) {
+            .desktop-table-wrap { display: block; }
+            .mobile-cards-wrap { display: none; }
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.85rem;
+            font-variant-numeric: tabular-nums;
+        }
+
+        th, td {
+            padding: 11px 10px;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        th {
+            color: var(--text-muted);
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 0.72rem;
+        }
+
+        .mobile-tx-card {
+            display: flex;
+            gap: 12px;
+            padding: 12px 2px;
+            border-bottom: 1px solid var(--border-color);
+            align-items: flex-start;
+        }
+
+        .mobile-tx-card:last-child {
+            border-bottom: none;
+        }
+
+        .tx-avatar {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 0.8rem;
+            flex-shrink: 0;
+        }
+
+        .tx-avatar.venta {
+            background: rgba(37, 211, 102, 0.16);
+            color: var(--wa-green);
+            border: 2px solid var(--wa-green);
+        }
+
+        .tx-avatar.compra {
+            background: rgba(83, 189, 235, 0.16);
+            color: var(--accent-blue);
+            border: 2px solid var(--accent-blue);
+        }
+
+        .tx-content {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .tx-top-line {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 6px;
+            margin-bottom: 4px;
+        }
+
+        .tx-title {
+            font-weight: 600;
+            font-size: 0.92rem;
+            color: var(--text-main);
+            word-break: break-word;
+        }
+
+        .tx-date {
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            white-space: nowrap;
+        }
+
+        .tx-sub-line {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            gap: 8px;
+        }
+
+        .check-double {
+            color: var(--accent-blue);
+            font-weight: 700;
+            margin-right: 3px;
+        }
+
+        .tag {
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.72rem;
+            display: inline-block;
+        }
+
+        .tag-compra { background: rgba(83, 189, 235, 0.18); color: var(--accent-blue); }
+        .tag-venta { background: rgba(37, 211, 102, 0.18); color: var(--wa-green); }
+
+        .btn-del-row {
+            background: transparent;
+            color: var(--accent-red);
+            border: 1px solid rgba(241, 92, 109, 0.38);
+            border-radius: 999px;
+            padding: 6px 11px;
+            min-height: 32px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 28px 14px;
+            color: var(--text-muted);
+            font-size: 0.88rem;
+        }
+
+        /* ==========================================================================
+           9. BOTONES FLOTANTES (FAB) Y BARRA INFERIOR CON SCROLL SPY Y SAFE-AREA
+           ========================================================================== */
+        .fab-container {
+            position: fixed;
+            right: calc(16px + var(--safe-right));
+            bottom: calc(var(--nav-height) + var(--safe-bottom) + 14px);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+            z-index: 95;
+        }
+
+        .fab-secondary {
+            width: 46px;
+            height: 46px;
+            border-radius: 15px;
+            background: var(--bg-card-elevated);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.2rem;
+            cursor: pointer;
+            transition: transform 0.15s;
+        }
+
+        .fab-primary {
+            width: 56px;
+            height: 56px;
+            border-radius: 18px;
+            background: var(--wa-green);
+            color: #0b141a;
+            border: none;
+            box-shadow: 0 8px 22px rgba(37, 211, 102, 0.38);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.6rem;
+            font-weight: 800;
+            cursor: pointer;
+            transition: transform 0.15s;
+        }
+
+        .fab-primary:active, .fab-secondary:active {
+            transform: scale(0.93);
+        }
+
+        .mobile-bottom-nav {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: calc(var(--nav-height) + var(--safe-bottom));
+            padding: 4px 6px var(--safe-bottom);
+            background: var(--bg-header);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border-top: 1px solid var(--border-color);
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            z-index: 100;
+        }
+
+        @media (min-width: 820px) {
+            .mobile-bottom-nav { display: none; }
+            .fab-container { bottom: 24px; }
+            body { padding-bottom: 40px; }
+        }
+
+        .nav-item {
+            background: none;
+            border: none;
+            color: var(--text-muted);
+            font-size: 0.72rem;
+            font-weight: 600;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 3px;
+            cursor: pointer;
+            position: relative;
+            min-height: 48px;
+        }
+
+        .nav-icon-pill {
+            position: relative;
+            padding: 4px 16px;
+            border-radius: 999px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.15rem;
+            transition: background-color 0.18s ease, transform 0.15s ease;
+        }
+
+        .nav-item.active {
+            color: var(--text-main);
+            font-weight: 700;
+        }
+
+        .nav-item.active .nav-icon-pill {
+            background: var(--bg-pill-active);
+            color: var(--wa-green);
+            transform: scale(1.04);
+        }
+
+        .nav-badge {
+            position: absolute;
+            top: -2px;
+            right: 5px;
+            background: var(--wa-green);
+            color: #0b141a;
+            font-size: 0.65rem;
+            font-weight: 800;
+            padding: 1px 5px;
+            border-radius: 999px;
+            line-height: 1.2;
+        }
+
+        /* ==========================================================================
+           10. MODAL RESPONSIVO (BOTTOM SHEET EN MÓVIL / DIALOG CENTRADO EN DESKTOP)
+           ========================================================================== */
+        .modal-backdrop {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.72);
+            backdrop-filter: blur(4px);
+            display: none;
+            align-items: flex-end;
+            justify-content: center;
+            padding: 0;
+            z-index: 1000;
+        }
+
+        @media (min-width: 600px) {
+            .modal-backdrop {
+                align-items: center;
+                padding: 16px;
+            }
+        }
+
+        .modal-box {
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 22px 22px 0 0;
+            padding: 18px 18px calc(22px + var(--safe-bottom));
+            width: 100%;
+            max-width: 440px;
+            box-shadow: 0 -10px 35px rgba(0, 0, 0, 0.55);
+            animation: slideUpSheet 0.22s ease-out;
+        }
+
+        @media (min-width: 600px) {
+            .modal-box {
+                border-radius: 18px;
+                padding: 20px;
+                box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
+            }
+        }
+
+        @keyframes slideUpSheet {
+            from { transform: translateY(35px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        .modal-drag-pill {
+            width: 38px;
+            height: 4px;
+            border-radius: 999px;
+            background: var(--border-color);
+            margin: 0 auto 12px;
+        }
+
+        @media (min-width: 600px) {
+            .modal-drag-pill { display: none; }
+        }
+
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .toast {
+            position: fixed;
+            top: calc(14px + var(--safe-top));
+            right: 14px;
+            left: 14px;
+            max-width: 420px;
+            margin: 0 auto;
+            background: var(--bg-card-elevated);
+            color: var(--text-main);
+            border-left: 4px solid var(--wa-green);
+            padding: 12px 16px;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.55);
+            z-index: 1100;
+            font-size: 0.85rem;
+            display: none;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .spinning {
+            display: inline-block;
+            animation: spin 0.8s linear infinite;
+        }
+    </style>
+</head>
+<body>
+
+<div id="toastNotificacion" class="toast" role="status" aria-live="polite"></div>
+
+<!-- ======================================================================
+     BARRA SUPERIOR STICKY CON INDICADORES DE ESTADO Y MENÚ DE RESPALDO
+     ====================================================================== -->
+<header class="app-topbar">
+    <div class="topbar-inner">
+        <div class="brand-box">
+            <div class="brand-avatar-ring">
+                <div class="brand-logo">$</div>
+            </div>
+            <div class="header-title">
+                <h1>Dólar Hoy &amp; Libro SQLite</h1>
+                <div class="status-pills-row">
+                    <div class="status-pill" id="netStatusPill">
+                        <span class="status-dot"></span>
+                        <span id="netStatusText">Conectando API...</span>
+                    </div>
+                    <span class="status-sep">•</span>
+                    <div class="status-pill" id="dbStatusPill">
+                        <span id="dbStatusText">Iniciando SQLite...</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="topbar-controls" id="seccionRespaldo">
+            <button type="button" class="icon-btn-clean" onclick="actualizarCotizacionesOnline(true)" title="Refrescar cotizaciones" aria-label="Refrescar cotizaciones">
+                <span id="iconRefreshTop">🔄</span>
+            </button>
+            <button type="button" class="icon-btn-clean" onclick="alternarTema()" title="Alternar tema Claro / Oscuro" aria-label="Cambiar tema">☀️</button>
+            <button type="button" class="icon-btn-clean" onclick="toggleOverflowMenu(event)" title="Opciones de base de datos" aria-label="Más opciones">⋮</button>
+
+            <div class="overflow-menu" id="overflowMenu">
+                <button type="button" class="overflow-item" onclick="exportarSQLite(); cerrarOverflowMenu();">
+                    <span>💾</span><span>Descargar .SQLITE</span>
+                </button>
+                <button type="button" class="overflow-item" onclick="document.getElementById('inputImportarSQLite').click(); cerrarOverflowMenu();">
+                    <span>📂</span><span>Restaurar .SQLITE</span>
+                </button>
+                <button type="button" class="overflow-item" onclick="exportarCSV(); cerrarOverflowMenu();">
+                    <span>📊</span><span>Exportar Libro CSV</span>
+                </button>
+                <button type="button" class="overflow-item danger" onclick="reiniciarSistema(); cerrarOverflowMenu();">
+                    <span>🗑️</span><span>Borrar Todo</span>
+                </button>
+            </div>
+            <input type="file" id="inputImportarSQLite" accept=".sqlite,.db" style="display:none" onchange="importarSQLite(event)">
+        </div>
+    </div>
+</header>
+
+<div class="container">
+    <!-- Píldoras de acceso rápido con desplazamiento táctil horizontal -->
+    <div class="filter-chips-bar" role="tablist" aria-label="Filtros de cotizaciones">
+        <button type="button" class="ui-chip active" onclick="filtrarVistaRapida('TODOS', this)">Todas las cotizaciones</button>
+        <button type="button" class="ui-chip" onclick="filtrarVistaRapida('BILLETE', this)">Oficial y Blue</button>
+        <button type="button" class="ui-chip" onclick="filtrarVistaRapida('FINANCIERO', this)">MEP / CCL / Cripto</button>
+        <button type="button" class="ui-chip" onclick="evaluarBrechaArbitraje()">Arbitraje &gt;10%</button>
+    </div>
+
+    <!-- ======================================================================
+         1. PIZARRA DE COTIZACIONES EN TIEMPO REAL
+         ====================================================================== -->
+    <section class="rates-section" id="seccionCotizaciones" data-nav-section>
+        <div class="rates-toolbar">
+            <div class="rates-toolbar-title">Toca una cotización para cargarla en la operación</div>
+            <div style="font-size: 0.73rem; color: var(--text-muted);" id="autoRefreshCountdown">
+                Auto: 60s
+            </div>
+        </div>
+
+        <div class="rates-list-container">
+            <!-- FILA 1: DÓLAR OFICIAL -->
+            <div class="rate-row-card" data-grupo="BILLETE">
+                <div class="currency-avatar" style="background: linear-gradient(135deg, #25d366, #00a884);">
+                    <div class="currency-avatar-inner" style="color: var(--c-oficial);">OFI</div>
+                </div>
+                <div class="rate-row-body">
+                    <div class="rate-row-top">
+                        <span class="rate-name">Dólar Oficial</span>
+                        <span class="rate-var flat" id="var-oficial">▲ 0,00%</span>
+                    </div>
+                    <div class="rate-prices-inline">
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('oficial', 'compra')">
+                            <span class="price-tap-label">Compra</span>
+                            <span class="rate-big-number" style="color: var(--c-oficial);" id="val-oficial-compra">—</span>
+                        </div>
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('oficial', 'venta')">
+                            <span class="price-tap-label">Venta</span>
+                            <span class="rate-big-number" style="color: var(--c-oficial);" id="val-oficial-venta">—</span>
+                        </div>
+                    </div>
+                    <div style="margin-top: 4px;">
+                        <span class="rate-time-stamp" id="upd-oficial">Sincronizando...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- FILA 2: DÓLAR BLUE -->
+            <div class="rate-row-card" data-grupo="BILLETE">
+                <div class="currency-avatar" style="background: linear-gradient(135deg, #53bdeb, #027eb5);">
+                    <div class="currency-avatar-inner" style="color: var(--c-blue);">BLU</div>
+                </div>
+                <div class="rate-row-body">
+                    <div class="rate-row-top">
+                        <span class="rate-name">Dólar Blue</span>
+                        <span class="rate-var flat" id="var-blue">▲ 0,00%</span>
+                    </div>
+                    <div class="rate-prices-inline">
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('blue', 'compra')">
+                            <span class="price-tap-label">Compra</span>
+                            <span class="rate-big-number" style="color: var(--c-blue);" id="val-blue-compra">—</span>
+                        </div>
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('blue', 'venta')">
+                            <span class="price-tap-label">Venta</span>
+                            <span class="rate-big-number" style="color: var(--c-blue);" id="val-blue-venta">—</span>
+                        </div>
+                    </div>
+                    <div style="margin-top: 4px;">
+                        <span class="rate-time-stamp" id="upd-blue">Sincronizando...</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- FILA 3: DÓLAR CCL Y DÓLAR MEP -->
+            <div class="rate-row-card" data-grupo="FINANCIERO">
+                <div class="currency-avatar" style="background: linear-gradient(135deg, #ffd279, #ff9f43);">
+                    <div class="currency-avatar-inner" style="color: var(--c-mep);">MEP</div>
+                </div>
+                <div class="rate-row-body">
+                    <div class="rate-row-top">
+                        <span class="rate-name">Dólar MEP &amp; CCL</span>
+                        <span class="rate-time-stamp" id="upd-bursatil">Sincronizando...</span>
+                    </div>
+                    <div class="rate-prices-inline">
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('mep', 'venta')">
+                            <span class="price-tap-label">MEP</span>
+                            <span class="rate-big-number" style="color: var(--c-mep);" id="val-mep-venta">—</span>
+                            <span class="rate-var flat" id="var-mep">0%</span>
+                        </div>
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('ccl', 'venta')">
+                            <span class="price-tap-label">CCL</span>
+                            <span class="rate-big-number" style="color: var(--c-ccl);" id="val-ccl-venta">—</span>
+                            <span class="rate-var flat" id="var-ccl">0%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- FILA 4: DÓLAR TURISTA Y DÓLAR CRIPTO -->
+            <div class="rate-row-card" data-grupo="FINANCIERO">
+                <div class="currency-avatar" style="background: linear-gradient(135deg, #a55eea, #25d366);">
+                    <div class="currency-avatar-inner" style="color: var(--c-cripto);">USDT</div>
+                </div>
+                <div class="rate-row-body">
+                    <div class="rate-row-top">
+                        <span class="rate-name">Cripto &amp; Turista</span>
+                        <span class="rate-time-stamp" id="upd-otros">Sincronizando...</span>
+                    </div>
+                    <div class="rate-prices-inline">
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('cripto', 'venta')">
+                            <span class="price-tap-label">Cripto</span>
+                            <span class="rate-big-number" style="color: var(--c-cripto);" id="val-cripto-venta">—</span>
+                            <span class="rate-var flat" id="var-cripto">0%</span>
+                        </div>
+                        <div class="price-tap-pill" role="button" tabindex="0" onclick="aplicarCotizacionAlFormulario('turista', 'venta')">
+                            <span class="price-tap-label">Turista</span>
+                            <span class="rate-big-number" style="color: var(--c-turista);" id="val-turista-venta">—</span>
+                            <span class="rate-var flat" id="var-turista">0%</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Barra de herramientas rápidas -->
+        <div class="quick-action-bar">
+            <button type="button" class="qa-btn" onclick="abrirCalculadoraRapida()">
+                <span class="qa-icon">🧮</span>
+                <span>Conversor</span>
+            </button>
+            <button type="button" class="qa-btn" onclick="actualizarCotizacionesOnline(true)">
+                <span class="qa-icon" id="iconRefreshBar">↻</span>
+                <span>Actualizar</span>
+            </button>
+            <button type="button" class="qa-btn" onclick="evaluarBrechaArbitraje()">
+                <span class="qa-icon">📈</span>
+                <span>Brecha / Arbitraje</span>
+            </button>
+        </div>
+    </section>
+
+    <!-- ======================================================================
+         2. MÓDULO DE COMPORTAMIENTO HISTÓRICO DEL DÓLAR (GRÁFICO INTERACTIVO)
+         ====================================================================== -->
+    <section class="chart-section" id="seccionGraficos" data-nav-section>
+        <div class="chart-header">
+            <div class="chart-title-group">
+                <h2>📊 Comportamiento Histórico del Dólar</h2>
+                <small style="color: var(--text-muted);" id="chartFuenteLabel">Sincronizando serie histórica...</small>
+            </div>
+
+            <div class="chart-controls">
+                <div class="chart-pill-group" id="chartTipoGroup">
+                    <button type="button" class="chart-pill active" data-casa="blue" onclick="cambiarCasaGrafico('blue', this)">Blue</button>
+                    <button type="button" class="chart-pill" data-casa="oficial" onclick="cambiarCasaGrafico('oficial', this)">Oficial</button>
+                    <button type="button" class="chart-pill" data-casa="bolsa" onclick="cambiarCasaGrafico('bolsa', this)">MEP</button>
+                    <button type="button" class="chart-pill" data-casa="contadoconliqui" onclick="cambiarCasaGrafico('contadoconliqui', this)">CCL</button>
+                    <button type="button" class="chart-pill" data-casa="cripto" onclick="cambiarCasaGrafico('cripto', this)">Cripto</button>
+                </div>
+
+                <div class="chart-pill-group" id="chartRangoGroup">
+                    <button type="button" class="chart-pill" data-dias="7" onclick="cambiarRangoGrafico(7, this)">7D</button>
+                    <button type="button" class="chart-pill active" data-dias="30" onclick="cambiarRangoGrafico(30, this)">30D</button>
+                    <button type="button" class="chart-pill" data-dias="90" onclick="cambiarRangoGrafico(90, this)">90D</button>
+                    <button type="button" class="chart-pill" data-dias="365" onclick="cambiarRangoGrafico(365, this)">1A</button>
+                    <button type="button" class="chart-pill" data-dias="0" onclick="cambiarRangoGrafico(0, this)">Todo</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="chart-stats-bar">
+            <div class="chart-stat-item">
+                <span>Mínimo del Período</span>
+                <strong id="statHistMin">—</strong>
+            </div>
+            <div class="chart-stat-item">
+                <span>Máximo del Período</span>
+                <strong id="statHistMax">—</strong>
+            </div>
+            <div class="chart-stat-item">
+                <span>Promedio Período</span>
+                <strong id="statHistAvg">—</strong>
+            </div>
+            <div class="chart-stat-item">
+                <span>Variación Período</span>
+                <strong id="statHistVar">—</strong>
+            </div>
+        </div>
+
+        <div class="canvas-container" id="canvasWrapper">
+            <canvas id="canvasHistoricoDolar"></canvas>
+            <div class="chart-tooltip" id="chartTooltip"></div>
+        </div>
+    </section>
+
+    <!-- ======================================================================
+         3. DASHBOARD DE BALANCE Y CRECIMIENTO DE CAPITAL
+         ====================================================================== -->
+    <div class="dashboard-grid">
+        <div class="metric-card">
+            <h3>Capital Total Actual</h3>
+            <div class="metric-value text-green" id="kpiCapitalLocal">$ 0,00</div>
+            <div class="metric-sub" id="kpiCapitalInicialSub">Efectivo: $ 0,00 | Aporte: $ 0,00</div>
+        </div>
+        <div class="metric-card">
+            <h3>Tenencia Dólares</h3>
+            <div class="metric-value text-blue" id="kpiTenenciaUSD">US$ 0.00</div>
+            <div class="metric-sub" id="kpiUltimaCotizacion">Última compra: —</div>
+        </div>
+        <div class="metric-card">
+            <h3>Utilidad Neta</h3>
+            <div class="metric-value text-green" id="kpiUtilidadNeta">$ 0,00</div>
+            <div class="metric-sub" id="kpiCrecimientoPct">Incremento: +0.00%</div>
+        </div>
+        <div class="metric-card">
+            <h3>Volumen Movilizado</h3>
+            <div class="metric-value text-amber" id="kpiVolumenMovilizado">$ 0,00</div>
+            <div class="metric-sub" id="kpiTotalOps">0 ventas / 0 compras</div>
+        </div>
+    </div>
+
+    <!-- ======================================================================
+         4. MÓDULO DE CONSULTA PREVIA Y GRABACIÓN (REGLA > 10% INTACTA)
+         ====================================================================== -->
+    <div class="workspace" id="seccionOperar" data-nav-section>
+        <div class="panel">
+            <h2>
+                <span>1. Consulta / Carga de Operación</span>
+                <span class="quick-chip" onclick="establecerFechaActual()">Usar Hoy</span>
+            </h2>
+
+            <div class="op-toggle">
+                <button type="button" id="btnTabVenta" class="op-toggle-btn active-venta" onclick="seleccionarTipo('VENTA')">VENTA USD</button>
+                <button type="button" id="btnTabCompra" class="op-toggle-btn" onclick="seleccionarTipo('COMPRA')">COMPRA USD</button>
+            </div>
+            <input type="hidden" id="tipoOperacion" value="VENTA">
+
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="fechaOperacion">Fecha (Actual o Histórica)</label>
+                    <input type="date" id="fechaOperacion" onchange="evaluarConsulta()">
+                </div>
+                <div class="form-group">
+                    <label for="horaOperacion">Hora</label>
+                    <input type="time" id="horaOperacion" step="1" onchange="evaluarConsulta()">
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label for="cantidadUSD">
+                    <span>Cantidad de Dólares (USD)</span>
+                    <span class="quick-chip" id="chipMaxUSD" onclick="usarTodoSaldoUSD()" style="display:none;">Vender 100%</span>
+                </label>
+                <input type="number" id="cantidadUSD" inputmode="decimal" step="0.01" min="0.01" placeholder="Ej: 100.00" oninput="evaluarConsulta()">
+            </div>
+
+            <div class="form-group">
+                <label for="tipoCambio">
+                    <span>Valor de Cambio (1 USD en ARS)</span>
+                    <span class="quick-chip" id="chipPrecioMinimo" onclick="usarPrecioMinimoObjetivo()" style="display:none;">+10.01% mín.</span>
+                </label>
+                <input type="number" id="tipoCambio" inputmode="decimal" step="0.01" min="0.01" placeholder="Toca una cotización arriba o ingresa valor" oninput="evaluarConsulta()">
+            </div>
+
+            <div class="form-group" style="margin-bottom: 0;">
+                <label for="notaOperacion">Referencia / Nota opcional</label>
+                <input type="text" id="notaOperacion" maxlength="80" placeholder="Ej: Dólar Blue Venta, MEP, Banco">
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>2. Diagnóstico de Margen (&gt;10%)</h2>
+
+            <div class="sim-box">
+                <div class="sim-row">
+                    <span>Ref. Última Compra (a esa fecha):</span>
+                    <span id="simRefCompra">—</span>
+                </div>
+                <div class="sim-row">
+                    <span>Precio Mínimo Exigido (+10%):</span>
+                    <span id="simPrecioMinimo">—</span>
+                </div>
+                <div class="sim-row">
+                    <span>Monto Total Operación:</span>
+                    <span id="simMontoTotal">$ 0,00</span>
+                </div>
+                <div class="sim-row">
+                    <span>Variación / Margen (%):</span>
+                    <span id="simMargenPct">0.00%</span>
+                </div>
+                <div class="sim-row">
+                    <span>Utilidad Generada Estimada:</span>
+                    <span id="simUtilidadEst" class="text-green">$ 0,00</span>
+                </div>
+            </div>
+
+            <div id="estadoConsulta" class="status-badge status-neutral">
+                Ingrese cantidad y tipo de cambio para consultar.
+            </div>
+
+            <button type="button" id="btnGrabar" class="btn-submit btn-sell" onclick="grabarTransaccion()" disabled>
+                Grabar Transacción en SQLite
+            </button>
+        </div>
+    </div>
+
+    <!-- ======================================================================
+         5. LIBRO DIARIO DE OPERACIONES EFECTIVAS
+         ====================================================================== -->
+    <div class="history-section" id="seccionHistorial" data-nav-section>
+        <div class="history-header">
+            <div>
+                <h2 style="font-size: 1.02rem;">Libro Diario (Base SQLite)</h2>
+                <small style="color:var(--text-muted);">Orden: Ventas prioritarias / Cronológico</small>
+            </div>
+            <div class="filter-controls">
+                <select id="filtroAnio" onchange="renderizarHistorial()">
+                    <option value="TODOS">Todos los años</option>
+                </select>
+                <select id="filtroTipo" onchange="renderizarHistorial()">
+                    <option value="TODOS">Ventas y Compras</option>
+                    <option value="VENTA">Solo Ventas</option>
+                    <option value="COMPRA">Solo Compras</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="listaTarjetasMovil" class="mobile-cards-wrap"></div>
+
+        <div class="desktop-table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Fecha y Hora</th>
+                        <th>Tipo</th>
+                        <th>Cantidad USD</th>
+                        <th>Valor Cambio</th>
+                        <th>Monto Local</th>
+                        <th>Margen %</th>
+                        <th>Utilidad</th>
+                        <th>Balance Capital</th>
+                        <th>Nota</th>
+                        <th>Acción</th>
+                    </tr>
+                </thead>
+                <tbody id="tablaLibroDiario"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ======================================================================
+     BOTONES FLOTANTES DE ACCIÓN RÁPIDA (FAB)
+     ====================================================================== -->
+<div class="fab-container">
+    <button type="button" class="fab-secondary" onclick="abrirCalculadoraRapida()" title="Conversor Rápido" aria-label="Abrir conversor rápido">🧮</button>
+    <button type="button" class="fab-primary" onclick="irANuevaOperacion()" title="Nueva Operación" aria-label="Ir a nueva operación">+</button>
+</div>
+
+<!-- Modal Conversor Rápido (Bottom Sheet en móvil / Modal centrado en escritorio) -->
+<div class="modal-backdrop" id="modalConversor" onclick="cerrarModalSiFondo(event)">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="tituloModalConv">
+        <div class="modal-drag-pill"></div>
+        <div class="modal-header">
+            <strong id="tituloModalConv" style="font-size: 1rem;">🧮 Conversor Rápido en Tiempo Real</strong>
+            <button type="button" class="btn-del-row" style="color: var(--text-main); border-color: var(--border-color);" onclick="cerrarModalConversor()" aria-label="Cerrar">✕</button>
+        </div>
+        <div class="form-group">
+            <label for="convTipoDolar">Seleccionar Cotización Activa</label>
+            <select id="convTipoDolar" onchange="recalcularConversor()">
+                <option value="blue_venta">Dólar Blue (Venta)</option>
+                <option value="blue_compra">Dólar Blue (Compra)</option>
+                <option value="oficial_venta">Dólar Oficial (Venta)</option>
+                <option value="mep_venta">Dólar MEP (Venta)</option>
+                <option value="ccl_venta">Dólar CCL (Venta)</option>
+                <option value="cripto_venta">Dólar Cripto (Venta)</option>
+                <option value="turista_venta">Dólar Turista (Venta)</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="convMontoUSD">Dólares (USD)</label>
+            <input type="number" id="convMontoUSD" inputmode="decimal" value="100" oninput="recalcularConversor('USD')">
+        </div>
+        <div class="form-group">
+            <label for="convMontoARS">Pesos Argentinos (ARS)</label>
+            <input type="number" id="convMontoARS" inputmode="decimal" oninput="recalcularConversor('ARS')">
+        </div>
+        <button type="button" class="btn-submit btn-sell" style="min-height: 46px;" onclick="transferirConversorAOperacion()">
+            Cargar en Operación Principal
+        </button>
+    </div>
+</div>
+
+<!-- ======================================================================
+     BARRA DE NAVEGACIÓN INFERIOR ADAPTATIVA CON SCROLL SPY
+     ====================================================================== -->
+<nav class="mobile-bottom-nav" aria-label="Navegación principal móvil">
+    <button type="button" class="nav-item active" data-target="seccionCotizaciones" onclick="navegarSeccion('seccionCotizaciones', this)">
+        <span class="nav-icon-pill">💵</span>
+        <span>Dólar Hoy</span>
+    </button>
+    <button type="button" class="nav-item" data-target="seccionGraficos" onclick="navegarSeccion('seccionGraficos', this)">
+        <span class="nav-icon-pill">📈</span>
+        <span>Histórico</span>
+    </button>
+    <button type="button" class="nav-item" data-target="seccionOperar" onclick="navegarSeccion('seccionOperar', this)">
+        <span class="nav-icon-pill">⚡</span>
+        <span>Operar</span>
+    </button>
+    <button type="button" class="nav-item" data-target="seccionHistorial" onclick="navegarSeccion('seccionHistorial', this)">
+        <span class="nav-icon-pill">
+            📒
+            <span class="nav-badge" id="navBadgeTxCount">0</span>
+        </span>
+        <span>Libro</span>
+    </button>
+</nav>
+
+<script>
+    /* ==========================================================================
+       1. MÓDULO DE CONEXIÓN A INTERNET EN TIEMPO REAL (COTIZACIONES DEL DÓLAR)
+       ========================================================================== */
+    const CACHE_RATES_KEY = 'cotizaciones_realtime_cache_v2';
+    const CACHE_HIST_PREFIX = 'cotizaciones_hist_cache_v1_';
+    const REFRESH_INTERVAL_SEC = 60;
+    let countdownSec = REFRESH_INTERVAL_SEC;
+    let countdownTimer = null;
+
+    let cotizacionesLive = {
+        oficial: { nombre: 'Dólar Oficial', compra: 0, venta: 0, variacion: 0, fecha: '' },
+        blue:    { nombre: 'Dólar Blue',    compra: 0, venta: 0, variacion: 0, fecha: '' },
+        ccl:     { nombre: 'Dólar CCL',     compra: 0, venta: 0, variacion: 0, fecha: '' },
+        mep:     { nombre: 'Dólar MEP',     compra: 0, venta: 0, variacion: 0, fecha: '' },
+        turista: { nombre: 'Dólar Turista', compra: 0, venta: 0, variacion: 0, fecha: '' },
+        cripto:  { nombre: 'Dólar Cripto',  compra: 0, venta: 0, variacion: 0, fecha: '' }
+    };
+
+    async function fetchJsonConTimeout(url, timeoutMs = 7000) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            const resp = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+            clearTimeout(timer);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            return await resp.json();
+        } catch (err) {
+            clearTimeout(timer);
+            throw err;
+        }
+    }
+
+    async function actualizarCotizacionesOnline(notificarUsuario = false) {
+        const iconTop = document.getElementById('iconRefreshTop');
+        const iconBar = document.getElementById('iconRefreshBar');
+        if (iconTop) iconTop.classList.add('spinning');
+        if (iconBar) iconBar.classList.add('spinning');
+
+        const cacheRaw = localStorage.getItem(CACHE_RATES_KEY);
+        let prevRates = null;
+        if (cacheRaw) {
+            try {
+                prevRates = JSON.parse(cacheRaw);
+                if (cotizacionesLive.blue.venta === 0) {
+                    cotizacionesLive = JSON.parse(cacheRaw);
+                    renderizarPizarraCotizaciones();
+                }
+            } catch (_) {}
+        }
+
+        let exito = false;
+        let fuenteActiva = '';
+
+        try {
+            const listaApi = await fetchJsonConTimeout('https://dolarapi.com/v1/dolares', 7000);
+            const mapaCasas = {
+                'oficial': 'oficial',
+                'blue': 'blue',
+                'contadoconliqui': 'ccl',
+                'bolsa': 'mep',
+                'tarjeta': 'turista',
+                'cripto': 'cripto'
+            };
+
+            listaApi.forEach(item => {
+                const key = mapaCasas[item.casa];
+                if (!key) return;
+
+                const compraNueva = Number(item.compra) || 0;
+                const ventaNueva = Number(item.venta) || 0;
+
+                let variacion = 0;
+                if (prevRates && prevRates[key] && prevRates[key].venta > 0 && prevRates[key].venta !== ventaNueva) {
+                    variacion = ((ventaNueva - prevRates[key].venta) / prevRates[key].venta) * 100;
+                } else if (prevRates && prevRates[key] && typeof prevRates[key].variacion === 'number') {
+                    variacion = prevRates[key].variacion;
+                }
+
+                cotizacionesLive[key] = {
+                    nombre: cotizacionesLive[key].nombre,
+                    compra: compraNueva,
+                    venta: ventaNueva,
+                    variacion: variacion,
+                    fecha: formatearFechaApi(item.fechaActualizacion)
+                };
+            });
+
+            exito = true;
+            fuenteActiva = 'En vivo • DolarApi';
+        } catch (err1) {
+            try {
+                const dataAlt = await fetchJsonConTimeout('https://api.bluelytics.com.ar/v2/latest', 7000);
+                const fechaFmt = formatearFechaApi(dataAlt.last_update);
+
+                if (dataAlt.oficial) {
+                    cotizacionesLive.oficial.compra = Number(dataAlt.oficial.value_buy) || 0;
+                    cotizacionesLive.oficial.venta = Number(dataAlt.oficial.value_sell) || 0;
+                    cotizacionesLive.oficial.fecha = fechaFmt;
+                    cotizacionesLive.turista.venta = Number((cotizacionesLive.oficial.venta * 1.60).toFixed(2));
+                    cotizacionesLive.turista.fecha = fechaFmt;
+                }
+                if (dataAlt.blue) {
+                    cotizacionesLive.blue.compra = Number(dataAlt.blue.value_buy) || 0;
+                    cotizacionesLive.blue.venta = Number(dataAlt.blue.value_sell) || 0;
+                    cotizacionesLive.blue.fecha = fechaFmt;
+                }
+
+                try {
+                    const dataCriptoYa = await fetchJsonConTimeout('https://criptoya.com/api/dolar', 5000);
+                    if (dataCriptoYa.mep && dataCriptoYa.mep.al30) {
+                        cotizacionesLive.mep.venta = Number(dataCriptoYa.mep.al30.ci.price) || cotizacionesLive.mep.venta;
+                        cotizacionesLive.mep.fecha = fechaFmt;
+                    }
+                    if (dataCriptoYa.ccl && dataCriptoYa.ccl.al30) {
+                        cotizacionesLive.ccl.venta = Number(dataCriptoYa.ccl.al30.ci.price) || cotizacionesLive.ccl.venta;
+                        cotizacionesLive.ccl.fecha = fechaFmt;
+                    }
+                    if (dataCriptoYa.cripto && dataCriptoYa.cripto.usdt) {
+                        cotizacionesLive.cripto.venta = Number(dataCriptoYa.cripto.usdt.ask) || cotizacionesLive.cripto.venta;
+                        cotizacionesLive.cripto.fecha = fechaFmt;
+                    }
+                } catch (_) {}
+
+                exito = true;
+                fuenteActiva = 'En vivo • Bluelytics';
+            } catch (err2) {
+                console.warn('No se pudo conectar a las APIs de cotización:', err1, err2);
+            }
+        }
+
+        if (exito) {
+            localStorage.setItem(CACHE_RATES_KEY, JSON.stringify(cotizacionesLive));
+            renderizarPizarraCotizaciones();
+            actualizarEstadoRed(true, fuenteActiva);
+            countdownSec = REFRESH_INTERVAL_SEC;
+
+            guardarSnapshotHistoricoEnSQLite();
+            inyectarUltimoPuntoEnGrafico();
+
+            if (notificarUsuario) {
+                mostrarToast('Cotizaciones actualizadas en tiempo real.');
+            }
+        } else {
+            actualizarEstadoRed(false, cacheRaw ? 'Offline • Caché local' : 'Sin conexión');
+            if (notificarUsuario) {
+                mostrarToast('Sin conexión a Internet. Se muestran los últimos valores guardados.', true);
+            }
+        }
+
+        if (iconTop) iconTop.classList.remove('spinning');
+        if (iconBar) iconBar.classList.remove('spinning');
+    }
+
+    function renderizarPizarraCotizaciones() {
+        document.getElementById('val-oficial-compra').textContent = formatearNumeroAR(cotizacionesLive.oficial.compra);
+        document.getElementById('val-oficial-venta').textContent = formatearNumeroAR(cotizacionesLive.oficial.venta);
+        aplicarEstiloVariacion('var-oficial', cotizacionesLive.oficial.variacion);
+        document.getElementById('upd-oficial').textContent = `Actualizado: ${cotizacionesLive.oficial.fecha || '—'}`;
+
+        document.getElementById('val-blue-compra').textContent = formatearNumeroAR(cotizacionesLive.blue.compra);
+        document.getElementById('val-blue-venta').textContent = formatearNumeroAR(cotizacionesLive.blue.venta);
+        aplicarEstiloVariacion('var-blue', cotizacionesLive.blue.variacion);
+        document.getElementById('upd-blue').textContent = `Actualizado: ${cotizacionesLive.blue.fecha || '—'}`;
+
+        document.getElementById('val-ccl-venta').textContent = formatearNumeroAR(cotizacionesLive.ccl.venta);
+        aplicarEstiloVariacion('var-ccl', cotizacionesLive.ccl.variacion);
+        document.getElementById('val-mep-venta').textContent = formatearNumeroAR(cotizacionesLive.mep.venta);
+        aplicarEstiloVariacion('var-mep', cotizacionesLive.mep.variacion);
+        document.getElementById('upd-bursatil').textContent = `${cotizacionesLive.mep.fecha || cotizacionesLive.ccl.fecha || '—'}`;
+
+        document.getElementById('val-turista-venta').textContent = formatearNumeroAR(cotizacionesLive.turista.venta);
+        aplicarEstiloVariacion('var-turista', cotizacionesLive.turista.variacion);
+        document.getElementById('val-cripto-venta').textContent = formatearNumeroAR(cotizacionesLive.cripto.venta);
+        aplicarEstiloVariacion('var-cripto', cotizacionesLive.cripto.variacion);
+        document.getElementById('upd-otros').textContent = `${cotizacionesLive.cripto.fecha || '—'}`;
+    }
+
+    function aplicarEstiloVariacion(elementId, variacion) {
+        const el = document.getElementById(elementId);
+        if (!el) return;
+        const val = Number(variacion) || 0;
+        const absFmt = Math.abs(val).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+        if (val > 0.001) {
+            el.className = 'rate-var up';
+            el.textContent = `▲ ${absFmt}%`;
+        } else if (val < -0.001) {
+            el.className = 'rate-var down';
+            el.textContent = `▼ -${absFmt}%`;
+        } else {
+            el.className = 'rate-var flat';
+            el.textContent = `▲ 0,00%`;
+        }
+    }
+
+    function aplicarCotizacionAlFormulario(claveDolar, lado) {
+        const item = cotizacionesLive[claveDolar];
+        if (!item) return;
+        const valor = lado === 'compra' ? item.compra : item.venta;
+        if (!valor || valor <= 0) {
+            mostrarToast('Cotización aún no disponible.', true);
+            return;
+        }
+
+        document.getElementById('tipoCambio').value = valor.toFixed(2);
+        document.getElementById('notaOperacion').value = `${item.nombre} (${lado.toUpperCase()})`;
+        evaluarConsulta();
+
+        const secOperar = document.getElementById('seccionOperar');
+        if (secOperar) secOperar.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        mostrarToast(`${item.nombre} (${lado}): $ ${formatearNumeroAR(valor)} cargado.`);
+    }
+
+    function iniciarTemporizadorAutoRefresh() {
+        if (countdownTimer) clearInterval(countdownTimer);
+        countdownTimer = setInterval(() => {
+            countdownSec--;
+            const el = document.getElementById('autoRefreshCountdown');
+            if (el) el.textContent = `Auto: ${countdownSec}s`;
+            if (countdownSec <= 0) {
+                countdownSec = REFRESH_INTERVAL_SEC;
+                actualizarCotizacionesOnline(false);
+            }
+        }, 1000);
+    }
+
+    function actualizarEstadoRed(online, texto) {
+        const pill = document.getElementById('netStatusPill');
+        const label = document.getElementById('netStatusText');
+        if (pill) pill.className = online ? 'status-pill' : 'status-pill offline';
+        if (label) label.textContent = texto;
+    }
+
+    /* ==========================================================================
+       2. MÓDULO DE GRÁFICO HISTÓRICO DEL DÓLAR (SERIES REALES + INTERACTIVIDAD)
+       ========================================================================== */
+    let graficoState = {
+        casa: 'blue',
+        dias: 30,
+        serieCompleta: [],
+        serieFiltrada: [],
+        puntosCanvas: []
+    };
+
+    const COLORES_CASA = {
+        blue: '#53bdeb',
+        oficial: '#25d366',
+        bolsa: '#ff9f43',
+        contadoconliqui: '#ffd279',
+        cripto: '#a55eea'
+    };
+
+    const NOMBRES_CASA = {
+        blue: 'Dólar Blue',
+        oficial: 'Dólar Oficial',
+        bolsa: 'Dólar MEP',
+        contadoconliqui: 'Dólar CCL',
+        cripto: 'Dólar Cripto'
+    };
+
+    function cambiarCasaGrafico(casa, btn) {
+        graficoState.casa = casa;
+        document.querySelectorAll('#chartTipoGroup .chart-pill').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        cargarSerieHistoricaDolar(casa);
+    }
+
+    function cambiarRangoGrafico(dias, btn) {
+        graficoState.dias = dias;
+        document.querySelectorAll('#chartRangoGroup .chart-pill').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+        filtrarYRenderizarGrafico();
+    }
+
+    async function cargarSerieHistoricaDolar(casa = 'blue') {
+        const labelFuente = document.getElementById('chartFuenteLabel');
+        if (labelFuente) labelFuente.textContent = `Cargando histórico de ${NOMBRES_CASA[casa]}...`;
+
+        const cacheKey = CACHE_HIST_PREFIX + casa;
+        const cachedRaw = localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+            try {
+                graficoState.serieCompleta = JSON.parse(cachedRaw);
+                filtrarYRenderizarGrafico();
+            } catch (_) {}
+        }
+
+        try {
+            const data = await fetchJsonConTimeout(`https://api.argentinadatos.com/v1/cotizaciones/dolares/${casa}`, 8000);
+            if (Array.isArray(data) && data.length > 0) {
+                graficoState.serieCompleta = data
+                    .filter(d => d.fecha && Number(d.venta) > 0)
+                    .map(d => ({
+                        fecha: d.fecha,
+                        compra: Number(d.compra) || Number(d.venta),
+                        venta: Number(d.venta)
+                    }))
+                    .sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+                localStorage.setItem(cacheKey, JSON.stringify(graficoState.serieCompleta));
+                inyectarUltimoPuntoEnGrafico();
+                if (labelFuente) {
+                    labelFuente.textContent = `Serie oficial histórica (${graficoState.serieCompleta.length} ruedas registradas)`;
+                }
+                filtrarYRenderizarGrafico();
+                return;
+            }
+        } catch (err) {
+            console.warn('Error obteniendo serie histórica externa:', err);
+        }
+
+        const serieLocal = obtenerSerieHistoricaDesdeSQLite(casa);
+        if (serieLocal.length > 0) {
+            graficoState.serieCompleta = serieLocal;
+            if (labelFuente) labelFuente.textContent = `Historial local SQLite (${serieLocal.length} puntos)`;
+            filtrarYRenderizarGrafico();
+        } else {
+            if (labelFuente) labelFuente.textContent = 'Sin datos históricos disponibles aún (conecte a Internet para sincronizar)';
+            filtrarYRenderizarGrafico();
+        }
+    }
+
+    function inyectarUltimoPuntoEnGrafico() {
+        const mapaLive = {
+            blue: cotizacionesLive.blue,
+            oficial: cotizacionesLive.oficial,
+            bolsa: cotizacionesLive.mep,
+            contadoconliqui: cotizacionesLive.ccl,
+            cripto: cotizacionesLive.cripto
+        };
+        const live = mapaLive[graficoState.casa];
+        if (!live || live.venta <= 0 || graficoState.serieCompleta.length === 0) return;
+
+        const hoyISO = new Date().toISOString().slice(0, 10);
+        const ultimo = graficoState.serieCompleta[graficoState.serieCompleta.length - 1];
+        if (ultimo.fecha === hoyISO) {
+            ultimo.venta = live.venta;
+            ultimo.compra = live.compra || live.venta;
+        } else if (ultimo.fecha < hoyISO) {
+            graficoState.serieCompleta.push({
+                fecha: hoyISO,
+                compra: live.compra || live.venta,
+                venta: live.venta
+            });
+        }
+        filtrarYRenderizarGrafico();
+    }
+
+    function filtrarYRenderizarGrafico() {
+        const serie = graficoState.serieCompleta;
+        if (!serie || serie.length === 0) {
+            graficoState.serieFiltrada = [];
+            actualizarEstadisticasGrafico([]);
+            dibujarCanvasHistorico();
+            return;
+        }
+
+        if (graficoState.dias === 0) {
+            graficoState.serieFiltrada = serie;
+        } else {
+            const limite = new Date();
+            limite.setDate(limite.getDate() - graficoState.dias);
+            const limiteStr = limite.toISOString().slice(0, 10);
+            const filtrados = serie.filter(p => p.fecha >= limiteStr);
+            graficoState.serieFiltrada = filtrados.length >= 2 ? filtrados : serie.slice(-Math.min(serie.length, 30));
+        }
+
+        actualizarEstadisticasGrafico(graficoState.serieFiltrada);
+        dibujarCanvasHistorico();
+    }
+
+    function actualizarEstadisticasGrafico(datos) {
+        if (!datos || datos.length === 0) {
+            document.getElementById('statHistMin').textContent = '—';
+            document.getElementById('statHistMax').textContent = '—';
+            document.getElementById('statHistAvg').textContent = '—';
+            document.getElementById('statHistVar').textContent = '—';
+            return;
+        }
+
+        let minObj = datos[0];
+        let maxObj = datos[0];
+        let suma = 0;
+
+        datos.forEach(p => {
+            if (p.venta < minObj.venta) minObj = p;
+            if (p.venta > maxObj.venta) maxObj = p;
+            suma += p.venta;
+        });
+
+        const promedio = suma / datos.length;
+        const primero = datos[0].venta;
+        const ultimo = datos[datos.length - 1].venta;
+        const varPct = primero > 0 ? ((ultimo - primero) / primero) * 100 : 0;
+
+        document.getElementById('statHistMin').textContent = `$ ${formatearNumeroAR(minObj.venta)} (${minObj.fecha.slice(5)})`;
+        document.getElementById('statHistMax').textContent = `$ ${formatearNumeroAR(maxObj.venta)} (${maxObj.fecha.slice(5)})`;
+        document.getElementById('statHistAvg').textContent = `$ ${formatearNumeroAR(promedio)}`;
+
+        const elVar = document.getElementById('statHistVar');
+        const signo = varPct >= 0 ? '+' : '';
+        elVar.textContent = `${signo}${varPct.toFixed(2)}%`;
+        elVar.className = varPct >= 0 ? 'text-green' : 'text-red';
+    }
+
+    function dibujarCanvasHistorico(indiceActivo = -1) {
+        const canvas = document.getElementById('canvasHistoricoDolar');
+        const wrapper = document.getElementById('canvasWrapper');
+        if (!canvas || !wrapper) return;
+
+        const dpr = window.devicePixelRatio || 1;
+        const rect = wrapper.getBoundingClientRect();
+        canvas.width = rect.width * dpr;
+        canvas.height = rect.height * dpr;
+
+        const ctx = canvas.getContext('2d');
+        ctx.scale(dpr, dpr);
+
+        const width = rect.width;
+        const height = rect.height;
+        const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+
+        ctx.clearRect(0, 0, width, height);
+
+        const datos = graficoState.serieFiltrada;
+        if (!datos || datos.length < 2) {
+            ctx.fillStyle = isDark ? '#8696a0' : '#667781';
+            ctx.font = '14px system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('Esperando serie histórica del dólar...', width / 2, height / 2);
+            return;
+        }
+
+        /* Márgenes responsivos para que el eje Y nunca corte cifras en pantallas pequeñas */
+        const padLeft = width < 400 ? 48 : 58;
+        const padRight = 14;
+        const padTop = 18;
+        const padBottom = 28;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        const valores = datos.map(d => d.venta);
+        let minVal = Math.min(...valores);
+        let maxVal = Math.max(...valores);
+        if (minVal === maxVal) {
+            minVal *= 0.98;
+            maxVal *= 1.02;
+        } else {
+            const margen = (maxVal - minVal) * 0.08;
+            minVal -= margen;
+            maxVal += margen;
+        }
+
+        const colorLinea = COLORES_CASA[graficoState.casa] || '#25d366';
+        const colorGrid = isDark ? 'rgba(134, 150, 160, 0.14)' : 'rgba(102, 119, 129, 0.16)';
+        const colorTexto = isDark ? '#8696a0' : '#667781';
+
+        const numTicksY = 4;
+        ctx.font = '11px system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+
+        for (let i = 0; i <= numTicksY; i++) {
+            const ratio = i / numTicksY;
+            const y = padTop + plotH - (ratio * plotH);
+            const valTick = minVal + ratio * (maxVal - minVal);
+
+            ctx.strokeStyle = colorGrid;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(padLeft, y);
+            ctx.lineTo(width - padRight, y);
+            ctx.stroke();
+
+            ctx.fillStyle = colorTexto;
+            ctx.fillText(`$${Math.round(valTick).toLocaleString('es-AR')}`, padLeft - 6, y);
+        }
+
+        const puntos = datos.map((d, idx) => {
+            const x = padLeft + (idx / (datos.length - 1)) * plotW;
+            const y = padTop + plotH - ((d.venta - minVal) / (maxVal - minVal)) * plotH;
+            return { x, y, data: d };
+        });
+        graficoState.puntosCanvas = puntos;
+
+        const grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+        grad.addColorStop(0, colorLinea + '55');
+        grad.addColorStop(1, colorLinea + '03');
+
+        ctx.beginPath();
+        ctx.moveTo(puntos[0].x, padTop + plotH);
+        puntos.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(puntos[puntos.length - 1].x, padTop + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.beginPath();
+        puntos.forEach((p, idx) => {
+            if (idx === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+        });
+        ctx.strokeStyle = colorLinea;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        ctx.fillStyle = colorTexto;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const pasosX = width < 400 ? Math.min(3, datos.length - 1) : Math.min(5, datos.length - 1);
+        for (let i = 0; i <= pasosX; i++) {
+            const idx = Math.round((i / pasosX) * (datos.length - 1));
+            const p = puntos[idx];
+            const fechaCorta = p.data.fecha.slice(5).split('-').reverse().join('/');
+            ctx.fillText(fechaCorta, p.x, padTop + plotH + 8);
+        }
+
+        if (indiceActivo >= 0 && indiceActivo < puntos.length) {
+            const activo = puntos[indiceActivo];
+            ctx.strokeStyle = isDark ? 'rgba(233, 237, 239, 0.35)' : 'rgba(17, 27, 33, 0.35)';
+            ctx.setLineDash([4, 4]);
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(activo.x, padTop);
+            ctx.lineTo(activo.x, padTop + plotH);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.beginPath();
+            ctx.arc(activo.x, activo.y, 5.5, 0, Math.PI * 2);
+            ctx.fillStyle = colorLinea;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+        }
+    }
+
+    function configurarInteraccionGrafico() {
+        const canvas = document.getElementById('canvasHistoricoDolar');
+        const tooltip = document.getElementById('chartTooltip');
+        if (!canvas || !tooltip) return;
+
+        const manejarPuntero = (clientX) => {
+            const puntos = graficoState.puntosCanvas;
+            if (!puntos || puntos.length === 0) return;
+
+            const rect = canvas.getBoundingClientRect();
+            const relX = clientX - rect.left;
+
+            let mejorIdx = 0;
+            let menorDist = Infinity;
+            puntos.forEach((p, idx) => {
+                const dist = Math.abs(p.x - relX);
+                if (dist < menorDist) {
+                    menorDist = dist;
+                    mejorIdx = idx;
+                }
+            });
+
+            const sel = puntos[mejorIdx];
+            dibujarCanvasHistorico(mejorIdx);
+
+            const fechaFmt = sel.data.fecha.split('-').reverse().join('/');
+            tooltip.innerHTML = `
+                <div style="color:var(--text-muted); font-size:0.72rem; margin-bottom:2px;">📅 ${fechaFmt}</div>
+                <div><strong>Venta:</strong> $ ${formatearNumeroAR(sel.data.venta)}</div>
+                <div><strong>Compra:</strong> $ ${formatearNumeroAR(sel.data.compra)}</div>
+            `;
+            tooltip.style.display = 'block';
+
+            const tipX = Math.min(rect.width - 165, Math.max(10, sel.x - 75));
+            const tipY = Math.max(10, sel.y - 68);
+            tooltip.style.left = `${tipX}px`;
+            tooltip.style.top = `${tipY}px`;
+        };
+
+        canvas.addEventListener('mousemove', e => manejarPuntero(e.clientX));
+        canvas.addEventListener('touchstart', e => {
+            if (e.touches && e.touches[0]) manejarPuntero(e.touches[0].clientX);
+        }, { passive: true });
+        canvas.addEventListener('touchmove', e => {
+            if (e.touches && e.touches[0]) manejarPuntero(e.touches[0].clientX);
+        }, { passive: true });
+
+        const ocultarTooltip = () => {
+            tooltip.style.display = 'none';
+            dibujarCanvasHistorico(-1);
+        };
+        canvas.addEventListener('mouseleave', ocultarTooltip);
+        canvas.addEventListener('touchend', ocultarTooltip);
+
+        /* ResizeObserver detecta cambios de orientación retrato/apaisado y redimensionado de ventana */
+        if (window.ResizeObserver) {
+            const ro = new ResizeObserver(() => dibujarCanvasHistorico(-1));
+            ro.observe(document.getElementById('canvasWrapper'));
+        } else {
+            window.addEventListener('resize', () => dibujarCanvasHistorico(-1));
+        }
+    }
+
+    /* ==========================================================================
+       3. ARQUITECTURA DE RESILIENCIA: SQLITE (WASM) + PERSISTENCIA EN INDEXEDDB
+       ========================================================================== */
+    const IDB_NAME = 'LibroDiarioCambiarioSQLiteDB';
+    const IDB_STORE = 'sqlite_snapshots';
+    const IDB_KEY = 'main_db_binary';
+    const LEGACY_LS_KEY = 'libro_diario_cambiario_v1';
+
+    let SQL = null;
+    let db = null;
+
+    let estado = {
+        capitalInicial: 0,
+        saldoLocal: 0,
+        tenenciaUSD: 0,
+        ultimaCompraPrecio: 0,
+        ultimaCompraUSD: 0,
+        utilidadAcumulada: 0,
+        volumenMovilizado: 0,
+        transacciones: []
+    };
+
+    function abrirIndexedDB() {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open(IDB_NAME, 1);
+            request.onupgradeneeded = (e) => {
+                const idb = e.target.result;
+                if (!idb.objectStoreNames.contains(IDB_STORE)) {
+                    idb.createObjectStore(IDB_STORE);
+                }
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function cargarBinarioDesdeIDB() {
+        const idb = await abrirIndexedDB();
+        return new Promise((resolve, reject) => {
+            const tx = idb.transaction(IDB_STORE, 'readonly');
+            const store = tx.objectStore(IDB_STORE);
+            const req = store.get(IDB_KEY);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function persistirSQLiteEnIDB() {
+        if (!db) return;
+        const binaryArray = db.export();
+        const idb = await abrirIndexedDB();
+        return new Promise((resolve, reject) => {
+            const tx = idb.transaction(IDB_STORE, 'readwrite');
+            const store = tx.objectStore(IDB_STORE);
+            const req = store.put(binaryArray, IDB_KEY);
+            req.onsuccess = () => {
+                actualizarBadgeDB('SQLite OK');
+                resolve();
+            };
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    function asegurarEsquemaSQLite() {
+        db.run(`
+            CREATE TABLE IF NOT EXISTS transacciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp INTEGER NOT NULL,
+                fecha_iso TEXT NOT NULL,
+                tipo TEXT NOT NULL CHECK(tipo IN ('COMPRA', 'VENTA')),
+                usd REAL NOT NULL,
+                cambio REAL NOT NULL,
+                monto_local REAL NOT NULL,
+                nota TEXT DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_tx_timestamp ON transacciones(timestamp ASC);
+
+            CREATE TABLE IF NOT EXISTS cotizaciones_historico (
+                fecha TEXT NOT NULL,
+                casa TEXT NOT NULL,
+                compra REAL NOT NULL,
+                venta REAL NOT NULL,
+                PRIMARY KEY (fecha, casa)
+            );
+        `);
+    }
+
+    async function guardarSnapshotHistoricoEnSQLite() {
+        if (!db) return;
+        const hoy = new Date().toISOString().slice(0, 10);
+        const mapa = {
+            oficial: cotizacionesLive.oficial,
+            blue: cotizacionesLive.blue,
+            bolsa: cotizacionesLive.mep,
+            contadoconliqui: cotizacionesLive.ccl,
+            cripto: cotizacionesLive.cripto
+        };
+
+        try {
+            const stmt = db.prepare(`
+                INSERT OR REPLACE INTO cotizaciones_historico (fecha, casa, compra, venta)
+                VALUES (?, ?, ?, ?)
+            `);
+            Object.entries(mapa).forEach(([casa, item]) => {
+                if (item && item.venta > 0) {
+                    stmt.run([hoy, casa, item.compra || item.venta, item.venta]);
+                }
+            });
+            stmt.free();
+            await persistirSQLiteEnIDB();
+        } catch (_) {}
+    }
+
+    function obtenerSerieHistoricaDesdeSQLite(casa) {
+        if (!db) return [];
+        try {
+            const res = db.exec(`
+                SELECT fecha, compra, venta
+                FROM cotizaciones_historico
+                WHERE casa = '${casa.replace(/[^a-z]/g, '')}'
+                ORDER BY fecha ASC
+            `);
+            if (res.length > 0) {
+                return res[0].values.map(([fecha, compra, venta]) => ({ fecha, compra, venta }));
+            }
+        } catch (_) {}
+        return [];
+    }
+
+    async function inicializarSistema() {
+        const temaGuardado = localStorage.getItem('ui_theme_cambiario') || 'dark';
+        document.documentElement.setAttribute('data-theme', temaGuardado);
+
+        configurarInteraccionGrafico();
+        configurarScrollSpyMovil();
+        establecerFechaActual();
+
+        actualizarCotizacionesOnline(false);
+        cargarSerieHistoricaDolar('blue');
+        iniciarTemporizadorAutoRefresh();
+
+        try {
+            SQL = await initSqlJs({
+                locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}`
+            });
+
+            const binarioGuardado = await cargarBinarioDesdeIDB();
+
+            if (binarioGuardado) {
+                db = new SQL.Database(new Uint8Array(binarioGuardado));
+                asegurarEsquemaSQLite();
+            } else {
+                db = new SQL.Database();
+                asegurarEsquemaSQLite();
+
+                const legacyRaw = localStorage.getItem(LEGACY_LS_KEY);
+                if (legacyRaw) {
+                    const legacyData = JSON.parse(legacyRaw);
+                    if (legacyData && Array.isArray(legacyData.transacciones) && legacyData.transacciones.length > 0) {
+                        const stmt = db.prepare(`
+                            INSERT INTO transacciones (timestamp, fecha_iso, tipo, usd, cambio, monto_local, nota)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                        `);
+                        legacyData.transacciones.forEach(t => {
+                            const ts = t.timestamp || Date.now();
+                            const iso = new Date(ts).toISOString();
+                            stmt.run([ts, iso, t.tipo, t.usd, t.cambio, t.montoLocal, 'Migrado v1']);
+                        });
+                        stmt.free();
+                    }
+                }
+                await persistirSQLiteEnIDB();
+            }
+
+            recalcularEstadoDesdeDB();
+            seleccionarTipo(estado.tenenciaUSD <= 0 ? 'COMPRA' : 'VENTA');
+            actualizarBadgeDB('SQLite Activo');
+
+        } catch (err) {
+            console.error('Error iniciando SQLite:', err);
+            actualizarBadgeDB('Error SQLite');
+            mostrarToast('Error al inicializar motor SQLite: ' + err.message, true);
+        }
+    }
+
+    /* ==========================================================================
+       4. MOTOR CONTABLE CRONOLÓGICO (SOPORTE PARA FECHAS Y AÑOS ANTERIORES)
+       ========================================================================== */
+    function recalcularEstadoDesdeDB() {
+        if (!db) return;
+        const res = db.exec(`
+            SELECT id, timestamp, fecha_iso, tipo, usd, cambio, monto_local, nota
+            FROM transacciones
+            ORDER BY timestamp ASC, id ASC
+        `);
+
+        let capitalInicial = 0;
+        let saldoLocal = 0;
+        let tenenciaUSD = 0;
+        let ultimaCompraPrecio = 0;
+        let ultimaCompraUSD = 0;
+        let utilidadAcumulada = 0;
+        let volumenMovilizado = 0;
+        const historialCalculado = [];
+
+        if (res.length > 0 && res[0].values.length > 0) {
+            for (const row of res[0].values) {
+                const [id, timestamp, fecha_iso, tipo, usd, cambio, monto_local, nota] = row;
+                let margenPct = 0;
+                let utilidad = 0;
+
+                if (tipo === 'COMPRA') {
+                    if (saldoLocal < monto_local) {
+                        const aporteExtra = monto_local - saldoLocal;
+                        capitalInicial += aporteExtra;
+                        saldoLocal += aporteExtra;
+                    }
+                    saldoLocal -= monto_local;
+                    tenenciaUSD += usd;
+                    ultimaCompraPrecio = cambio;
+                    ultimaCompraUSD = usd;
+                    volumenMovilizado += monto_local;
+                } else if (tipo === 'VENTA') {
+                    const costoBase = ultimaCompraPrecio > 0 ? (usd * ultimaCompraPrecio) : 0;
+                    utilidad = monto_local - costoBase;
+                    margenPct = ultimaCompraPrecio > 0
+                        ? ((cambio - ultimaCompraPrecio) / ultimaCompraPrecio) * 100
+                        : 0;
+
+                    tenenciaUSD = Math.max(0, tenenciaUSD - usd);
+                    saldoLocal += monto_local;
+                    utilidadAcumulada += utilidad;
+                    volumenMovilizado += monto_local;
+                }
+
+                const valorCarteraUSD = tenenciaUSD * ultimaCompraPrecio;
+                const balanceCapital = saldoLocal + valorCarteraUSD;
+                const fechaObj = new Date(timestamp);
+
+                historialCalculado.push({
+                    id,
+                    timestamp,
+                    anio: fechaObj.getFullYear(),
+                    fechaHora: formatearFechaHora(fechaObj),
+                    tipo,
+                    usd,
+                    cambio,
+                    montoLocal: monto_local,
+                    margenPct,
+                    utilidad,
+                    balanceCapital,
+                    nota: nota || ''
+                });
+            }
+        }
+
+        estado = {
+            capitalInicial,
+            saldoLocal,
+            tenenciaUSD,
+            ultimaCompraPrecio,
+            ultimaCompraUSD,
+            utilidadAcumulada,
+            volumenMovilizado,
+            transacciones: historialCalculado
+        };
+
+        const badgeEl = document.getElementById('navBadgeTxCount');
+        if (badgeEl) badgeEl.textContent = historialCalculado.length;
+
+        actualizarSelectorAnios();
+        actualizarInterfazKPIs();
+        renderizarHistorial();
+    }
+
+    function obtenerContextoHastaFecha(targetTimestamp) {
+        if (!db) return { saldoLocal: 0, tenenciaUSD: 0, ultimaCompraPrecio: 0, ultimaCompraUSD: 0 };
+        const res = db.exec(`
+            SELECT tipo, usd, cambio, monto_local
+            FROM transacciones
+            WHERE timestamp <= ${Number(targetTimestamp)}
+            ORDER BY timestamp ASC, id ASC
+        `);
+
+        let saldoLocal = 0;
+        let tenenciaUSD = 0;
+        let ultimaCompraPrecio = 0;
+        let ultimaCompraUSD = 0;
+
+        if (res.length > 0) {
+            for (const [tipo, usd, cambio, monto_local] of res[0].values) {
+                if (tipo === 'COMPRA') {
+                    if (saldoLocal < monto_local) {
+                        saldoLocal += (monto_local - saldoLocal);
+                    }
+                    saldoLocal -= monto_local;
+                    tenenciaUSD += usd;
+                    ultimaCompraPrecio = cambio;
+                    ultimaCompraUSD = usd;
+                } else if (tipo === 'VENTA') {
+                    tenenciaUSD = Math.max(0, tenenciaUSD - usd);
+                    saldoLocal += monto_local;
+                }
+            }
+        }
+
+        return { saldoLocal, tenenciaUSD, ultimaCompraPrecio, ultimaCompraUSD };
+    }
+
+    /* ==========================================================================
+       5. EVALUACIÓN Y VALIDACIÓN EN TIEMPO REAL (REGLA > 10% Y SIN PÉRDIDAS)
+       ========================================================================== */
+    function obtenerTimestampSeleccionado() {
+        const fechaStr = document.getElementById('fechaOperacion').value;
+        const horaStr = document.getElementById('horaOperacion').value || '12:00:00';
+        if (!fechaStr) return Date.now();
+        const dt = new Date(`${fechaStr}T${horaStr}`);
+        return isNaN(dt.getTime()) ? Date.now() : dt.getTime();
+    }
+
+    function evaluarConsulta() {
+        const tipo = document.getElementById('tipoOperacion').value;
+        const usd = parseFloat(document.getElementById('cantidadUSD').value) || 0;
+        const cambio = parseFloat(document.getElementById('tipoCambio').value) || 0;
+        const montoLocal = usd * cambio;
+        const targetTs = obtenerTimestampSeleccionado();
+
+        const ctx = obtenerContextoHastaFecha(targetTs);
+
+        const btnGrabar = document.getElementById('btnGrabar');
+        const badge = document.getElementById('estadoConsulta');
+
+        const chipMaxUSD = document.getElementById('chipMaxUSD');
+        const chipPrecioMin = document.getElementById('chipPrecioMinimo');
+        if (tipo === 'VENTA' && ctx.tenenciaUSD > 0) {
+            chipMaxUSD.style.display = 'inline';
+            chipMaxUSD.textContent = `Máx: US$ ${ctx.tenenciaUSD.toFixed(2)}`;
+            chipPrecioMin.style.display = 'inline';
+        } else {
+            chipMaxUSD.style.display = 'none';
+            chipPrecioMin.style.display = 'none';
+        }
+
+        document.getElementById('simMontoTotal').textContent = formatearMoneda(montoLocal);
+
+        if (ctx.ultimaCompraPrecio > 0) {
+            const precioMinimo = ctx.ultimaCompraPrecio * 1.100001;
+            document.getElementById('simRefCompra').textContent = `${formatearMoneda(ctx.ultimaCompraPrecio)} (${ctx.ultimaCompraUSD.toFixed(2)} USD)`;
+            document.getElementById('simPrecioMinimo').textContent = formatearMoneda(precioMinimo);
+        } else {
+            document.getElementById('simRefCompra').textContent = 'Sin compras previas a esa fecha';
+            document.getElementById('simPrecioMinimo').textContent = '—';
+        }
+
+        if (usd <= 0 || cambio <= 0) {
+            document.getElementById('simMargenPct').textContent = '0.00%';
+            document.getElementById('simUtilidadEst').textContent = '$ 0,00';
+            badge.className = 'status-badge status-neutral';
+            badge.textContent = 'MODO CONSULTA: Complete cantidad y valor de cambio.';
+            btnGrabar.disabled = true;
+            return { valido: false };
+        }
+
+        if (tipo === 'COMPRA') {
+            btnGrabar.className = 'btn-submit btn-buy';
+            btnGrabar.textContent = 'Grabar COMPRA en SQLite';
+            document.getElementById('simMargenPct').textContent = 'N/A (Adquisición)';
+            document.getElementById('simUtilidadEst').textContent = '$ 0,00';
+
+            let infoCapital = '';
+            if (ctx.saldoLocal > 0 && montoLocal > ctx.saldoLocal) {
+                const aporteExtra = montoLocal - ctx.saldoLocal;
+                infoCapital = ` (Usa saldo + aporte extra de ${formatearMoneda(aporteExtra)})`;
+            } else if (ctx.saldoLocal === 0) {
+                infoCapital = ' (Inyección de capital)';
+            } else {
+                infoCapital = ' (Reinversión desde saldo disponible)';
+            }
+
+            badge.className = 'status-badge status-ok';
+            badge.textContent = `CONSULTA VÁLIDA: Lista para registrar compra${infoCapital}.`;
+            btnGrabar.disabled = false;
+
+            return { valido: true, tipo: 'COMPRA', usd, cambio, montoLocal, timestamp: targetTs };
+        }
+
+        if (tipo === 'VENTA') {
+            btnGrabar.className = 'btn-submit btn-sell';
+            btnGrabar.textContent = 'Grabar VENTA en SQLite';
+
+            if (ctx.ultimaCompraPrecio <= 0 || ctx.tenenciaUSD <= 0) {
+                badge.className = 'status-badge status-block';
+                badge.textContent = 'BLOQUEADO: No hay dólares en cartera en la fecha seleccionada.';
+                btnGrabar.disabled = true;
+                return { valido: false };
+            }
+
+            if (usd > ctx.tenenciaUSD + 0.0001) {
+                badge.className = 'status-badge status-block';
+                badge.textContent = `BLOQUEADO: Saldo insuficiente a esa fecha. Disponible: US$ ${ctx.tenenciaUSD.toFixed(2)}.`;
+                btnGrabar.disabled = true;
+                return { valido: false };
+            }
+
+            const costoAdquisicion = usd * ctx.ultimaCompraPrecio;
+            const utilidad = montoLocal - costoAdquisicion;
+            const margenPct = ((cambio - ctx.ultimaCompraPrecio) / ctx.ultimaCompraPrecio) * 100;
+
+            document.getElementById('simMargenPct').textContent = `${margenPct.toFixed(2)}%`;
+            document.getElementById('simUtilidadEst').textContent = formatearMoneda(utilidad);
+
+            if (utilidad <= 0) {
+                badge.className = 'status-badge status-block';
+                badge.textContent = `OPERACIÓN RECHAZADA: Genera pérdida (${margenPct.toFixed(2)}%). Solo queda como consulta.`;
+                btnGrabar.disabled = true;
+                return { valido: false };
+            }
+
+            if (margenPct <= 10) {
+                badge.className = 'status-badge status-block';
+                badge.textContent = `MARGEN INSUFICIENTE (${margenPct.toFixed(2)}%): Debe superar el 10.00% sobre la compra previa.`;
+                btnGrabar.disabled = true;
+                return { valido: false };
+            }
+
+            badge.className = 'status-badge status-ok';
+            badge.textContent = `VENTA APROBADA (+${margenPct.toFixed(2)}%): Utilidad neta de ${formatearMoneda(utilidad)}.`;
+            btnGrabar.disabled = false;
+
+            return { valido: true, tipo: 'VENTA', usd, cambio, montoLocal, timestamp: targetTs };
+        }
+    }
+
+    /* ==========================================================================
+       6. GRABACIÓN Y ELIMINACIÓN EN SQLITE
+       ========================================================================== */
+    async function grabarTransaccion() {
+        const op = evaluarConsulta();
+        if (!op.valido || !db) return;
+
+        const nota = document.getElementById('notaOperacion').value.trim();
+        const fechaIso = new Date(op.timestamp).toISOString();
+
+        const stmt = db.prepare(`
+            INSERT INTO transacciones (timestamp, fecha_iso, tipo, usd, cambio, monto_local, nota)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        stmt.run([op.timestamp, fechaIso, op.tipo, op.usd, op.cambio, op.montoLocal, nota]);
+        stmt.free();
+
+        await persistirSQLiteEnIDB();
+        recalcularEstadoDesdeDB();
+
+        document.getElementById('cantidadUSD').value = '';
+        document.getElementById('tipoCambio').value = '';
+        document.getElementById('notaOperacion').value = '';
+
+        seleccionarTipo(op.tipo === 'COMPRA' ? 'VENTA' : 'COMPRA');
+        mostrarToast(`${op.tipo} grabada en SQLite correctamente.`);
+    }
+
+    async function eliminarTransaccion(id) {
+        if (!confirm('¿Eliminar este registro del Libro Diario? Se recalculará toda la cadena contable.')) return;
+        db.run(`DELETE FROM transacciones WHERE id = ?`, [id]);
+        await persistirSQLiteEnIDB();
+        recalcularEstadoDesdeDB();
+        evaluarConsulta();
+        mostrarToast('Registro eliminado y saldos recalculados.');
+    }
+
+    /* ==========================================================================
+       7. RENDERIZADO DE UI MÓVIL Y ESCRITORIO
+       ========================================================================== */
+    function actualizarInterfazKPIs() {
+        const valorCarteraUSD = estado.tenenciaUSD * estado.ultimaCompraPrecio;
+        const capitalTotalActual = estado.saldoLocal + valorCarteraUSD;
+
+        document.getElementById('kpiCapitalLocal').textContent = formatearMoneda(capitalTotalActual);
+        document.getElementById('kpiCapitalInicialSub').textContent = `Efectivo: ${formatearMoneda(estado.saldoLocal)} | Aporte: ${formatearMoneda(estado.capitalInicial)}`;
+
+        document.getElementById('kpiTenenciaUSD').textContent = `US$ ${estado.tenenciaUSD.toFixed(2)}`;
+        document.getElementById('kpiUltimaCotizacion').textContent = estado.ultimaCompraPrecio > 0
+            ? `Ref. Última Compra: ${formatearMoneda(estado.ultimaCompraPrecio)}`
+            : 'Sin compras activas';
+
+        document.getElementById('kpiUtilidadNeta').textContent = formatearMoneda(estado.utilidadAcumulada);
+        const pctCrecimiento = estado.capitalInicial > 0
+            ? (estado.utilidadAcumulada / estado.capitalInicial) * 100
+            : 0;
+        document.getElementById('kpiCrecimientoPct').textContent = `Incremento: +${pctCrecimiento.toFixed(2)}%`;
+
+        document.getElementById('kpiVolumenMovilizado').textContent = formatearMoneda(estado.volumenMovilizado);
+        const totalCompras = estado.transacciones.filter(t => t.tipo === 'COMPRA').length;
+        const totalVentas = estado.transacciones.filter(t => t.tipo === 'VENTA').length;
+        document.getElementById('kpiTotalOps').textContent = `${totalVentas} ventas / ${totalCompras} compras`;
+    }
+
+    function actualizarSelectorAnios() {
+        const selectAnio = document.getElementById('filtroAnio');
+        const valorPrevio = selectAnio.value;
+        const aniosUnicos = [...new Set(estado.transacciones.map(t => t.anio))].sort((a, b) => b - a);
+
+        selectAnio.innerHTML = `<option value="TODOS">Todos los años (${estado.transacciones.length})</option>` +
+            aniosUnicos.map(anio => `<option value="${anio}">Año ${anio}</option>`).join('');
+
+        if (aniosUnicos.includes(Number(valorPrevio))) {
+            selectAnio.value = valorPrevio;
+        }
+    }
+
+    function renderizarHistorial() {
+        const filtroAnio = document.getElementById('filtroAnio').value;
+        const filtroTipo = document.getElementById('filtroTipo').value;
+
+        let lista = [...estado.transacciones];
+
+        if (filtroAnio !== 'TODOS') lista = lista.filter(t => t.anio === Number(filtroAnio));
+        if (filtroTipo !== 'TODOS') lista = lista.filter(t => t.tipo === filtroTipo);
+
+        lista.sort((a, b) => {
+            if (a.tipo !== b.tipo) return a.tipo === 'VENTA' ? -1 : 1;
+            return b.timestamp - a.timestamp;
+        });
+
+        const tbody = document.getElementById('tablaLibroDiario');
+        const mobileWrap = document.getElementById('listaTarjetasMovil');
+
+        if (lista.length === 0) {
+            const emptyHtml = `<div class="empty-state">No hay transacciones registradas para el filtro seleccionado.</div>`;
+            tbody.innerHTML = `<tr><td colspan="10">${emptyHtml}</td></tr>`;
+            mobileWrap.innerHTML = emptyHtml;
+            return;
+        }
+
+        tbody.innerHTML = lista.map(tx => {
+            const esVenta = tx.tipo === 'VENTA';
+            const badgeClase = esVenta ? 'tag-venta' : 'tag-compra';
+            const margenTexto = esVenta ? `<span class="text-green">+${tx.margenPct.toFixed(2)}%</span>` : '—';
+            const utilidadTexto = esVenta ? `<span class="text-green">+${formatearMoneda(tx.utilidad)}</span>` : '$ 0,00';
+
+            return `
+                <tr>
+                    <td>${tx.fechaHora}</td>
+                    <td><span class="tag ${badgeClase}">${tx.tipo}</span></td>
+                    <td>US$ ${tx.usd.toFixed(2)}</td>
+                    <td>${formatearMoneda(tx.cambio)}</td>
+                    <td>${formatearMoneda(tx.montoLocal)}</td>
+                    <td>${margenTexto}</td>
+                    <td>${utilidadTexto}</td>
+                    <td><strong>${formatearMoneda(tx.balanceCapital)}</strong></td>
+                    <td style="color:var(--text-muted); max-width:140px; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(tx.nota) || '—'}</td>
+                    <td><button type="button" class="btn-del-row" onclick="eliminarTransaccion(${tx.id})">Eliminar</button></td>
+                </tr>
+            `;
+        }).join('');
+
+        mobileWrap.innerHTML = lista.map(tx => {
+            const esVenta = tx.tipo === 'VENTA';
+            const avatarClase = esVenta ? 'venta' : 'compra';
+            const iniciales = esVenta ? 'VTA' : 'CMP';
+            const detalleMargen = esVenta
+                ? `+${tx.margenPct.toFixed(2)}% • Utilidad +${formatearMoneda(tx.utilidad)}`
+                : `Total ${formatearMoneda(tx.montoLocal)}`;
+
+            return `
+                <div class="mobile-tx-card">
+                    <div class="tx-avatar ${avatarClase}">${iniciales}</div>
+                    <div class="tx-content">
+                        <div class="tx-top-line">
+                            <span class="tx-title">${tx.tipo} US$ ${tx.usd.toFixed(2)} @ ${formatearMoneda(tx.cambio)}</span>
+                            <span class="tx-date">${tx.fechaHora.split(' ')[0]}</span>
+                        </div>
+                        <div class="tx-sub-line">
+                            <span><span class="check-double">✓✓</span> ${detalleMargen}${tx.nota ? ' • ' + escapeHTML(tx.nota) : ''}</span>
+                            <button type="button" class="btn-del-row" onclick="eliminarTransaccion(${tx.id})">Borrar</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    /* ==========================================================================
+       8. CONVERSOR RÁPIDO, DIAGNÓSTICO DE BRECHA, SCROLL SPY Y UTILIDADES UI
+       ========================================================================== */
+    function configurarScrollSpyMovil() {
+        const secciones = document.querySelectorAll('[data-nav-section]');
+        const navButtons = document.querySelectorAll('.mobile-bottom-nav .nav-item');
+        if (!secciones.length || !navButtons.length || !('IntersectionObserver' in window)) return;
+
+        const observer = new IntersectionObserver((entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const idActivo = entry.target.id;
+                    navButtons.forEach(btn => {
+                        btn.classList.toggle('active', btn.dataset.target === idActivo);
+                    });
+                }
+            });
+        }, {
+            rootMargin: '-25% 0px -55% 0px',
+            threshold: 0.05
+        });
+
+        secciones.forEach(sec => observer.observe(sec));
+    }
+
+    function toggleOverflowMenu(e) {
+        e.stopPropagation();
+        document.getElementById('overflowMenu').classList.toggle('open');
+    }
+
+    function cerrarOverflowMenu() {
+        document.getElementById('overflowMenu').classList.remove('open');
+    }
+
+    document.addEventListener('click', () => cerrarOverflowMenu());
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            cerrarModalConversor();
+            cerrarOverflowMenu();
+        }
+    });
+
+    function filtrarVistaRapida(grupo, btn) {
+        document.querySelectorAll('.ui-chip').forEach(c => c.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+
+        document.querySelectorAll('.rate-row-card').forEach(card => {
+            if (grupo === 'TODOS' || card.dataset.grupo === grupo) {
+                card.style.display = 'flex';
+            } else {
+                card.style.display = 'none';
+            }
+        });
+    }
+
+    function irANuevaOperacion() {
+        const el = document.getElementById('seccionOperar');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        const inputUSD = document.getElementById('cantidadUSD');
+        if (inputUSD) setTimeout(() => inputUSD.focus(), 350);
+    }
+
+    function abrirCalculadoraRapida() {
+        document.getElementById('modalConversor').style.display = 'flex';
+        recalcularConversor('USD');
+    }
+
+    function cerrarModalConversor() {
+        document.getElementById('modalConversor').style.display = 'none';
+    }
+
+    function cerrarModalSiFondo(e) {
+        if (e.target.id === 'modalConversor') cerrarModalConversor();
+    }
+
+    function obtenerValorConversorSeleccionado() {
+        const sel = document.getElementById('convTipoDolar').value;
+        const [casa, lado] = sel.split('_');
+        return cotizacionesLive[casa] ? (cotizacionesLive[casa][lado] || 0) : 0;
+    }
+
+    function recalcularConversor(origen = 'USD') {
+        const tasa = obtenerValorConversorSeleccionado();
+        const inputUSD = document.getElementById('convMontoUSD');
+        const inputARS = document.getElementById('convMontoARS');
+
+        if (tasa <= 0) return;
+
+        if (origen === 'USD') {
+            const usd = parseFloat(inputUSD.value) || 0;
+            inputARS.value = (usd * tasa).toFixed(2);
+        } else {
+            const ars = parseFloat(inputARS.value) || 0;
+            inputUSD.value = (ars / tasa).toFixed(2);
+        }
+    }
+
+    function transferirConversorAOperacion() {
+        const tasa = obtenerValorConversorSeleccionado();
+        const usd = parseFloat(document.getElementById('convMontoUSD').value) || 0;
+        const label = document.getElementById('convTipoDolar').selectedOptions[0].text;
+
+        if (tasa > 0) document.getElementById('tipoCambio').value = tasa.toFixed(2);
+        if (usd > 0) document.getElementById('cantidadUSD').value = usd.toFixed(2);
+        document.getElementById('notaOperacion').value = label;
+
+        cerrarModalConversor();
+        evaluarConsulta();
+        document.getElementById('seccionOperar').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function evaluarBrechaArbitraje() {
+        const blueVenta = cotizacionesLive.blue.venta || 0;
+        const mepVenta = cotizacionesLive.mep.venta || 0;
+        const mejorMercado = Math.max(blueVenta, mepVenta);
+
+        if (estado.ultimaCompraPrecio <= 0) {
+            if (blueVenta > 0) {
+                seleccionarTipo('COMPRA');
+                aplicarCotizacionAlFormulario('blue', 'venta');
+            } else {
+                mostrarToast('Aún no hay compras registradas para evaluar arbitraje.', true);
+            }
+            return;
+        }
+
+        const margenActual = ((mejorMercado - estado.ultimaCompraPrecio) / estado.ultimaCompraPrecio) * 100;
+        seleccionarTipo('VENTA');
+        document.getElementById('tipoCambio').value = mejorMercado.toFixed(2);
+        if (estado.tenenciaUSD > 0) {
+            document.getElementById('cantidadUSD').value = estado.tenenciaUSD.toFixed(2);
+        }
+        evaluarConsulta();
+        document.getElementById('seccionOperar').scrollIntoView({ behavior: 'smooth' });
+        mostrarToast(`Margen mercado actual vs última compra: ${margenActual.toFixed(2)}%`);
+    }
+
+    function alternarTema() {
+        const actual = document.documentElement.getAttribute('data-theme');
+        const siguiente = actual === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', siguiente);
+        localStorage.setItem('ui_theme_cambiario', siguiente);
+        dibujarCanvasHistorico(-1);
+    }
+
+    function seleccionarTipo(tipo) {
+        document.getElementById('tipoOperacion').value = tipo;
+        const btnVenta = document.getElementById('btnTabVenta');
+        const btnCompra = document.getElementById('btnTabCompra');
+
+        if (tipo === 'VENTA') {
+            btnVenta.className = 'op-toggle-btn active-venta';
+            btnCompra.className = 'op-toggle-btn';
+        } else {
+            btnCompra.className = 'op-toggle-btn active-compra';
+            btnVenta.className = 'op-toggle-btn';
+        }
+        evaluarConsulta();
+    }
+
+    function establecerFechaActual() {
+        const ahora = new Date();
+        const yyyy = ahora.getFullYear();
+        const mm = String(ahora.getMonth() + 1).padStart(2, '0');
+        const dd = String(ahora.getDate()).padStart(2, '0');
+        const hh = String(ahora.getHours()).padStart(2, '0');
+        const min = String(ahora.getMinutes()).padStart(2, '0');
+        const ss = String(ahora.getSeconds()).padStart(2, '0');
+
+        document.getElementById('fechaOperacion').value = `${yyyy}-${mm}-${dd}`;
+        document.getElementById('horaOperacion').value = `${hh}:${min}:${ss}`;
+        if (db) evaluarConsulta();
+    }
+
+    function usarTodoSaldoUSD() {
+        const ctx = obtenerContextoHastaFecha(obtenerTimestampSeleccionado());
+        if (ctx.tenenciaUSD > 0) {
+            document.getElementById('cantidadUSD').value = ctx.tenenciaUSD.toFixed(2);
+            evaluarConsulta();
+        }
+    }
+
+    function usarPrecioMinimoObjetivo() {
+        const ctx = obtenerContextoHastaFecha(obtenerTimestampSeleccionado());
+        if (ctx.ultimaCompraPrecio > 0) {
+            const objetivo = (ctx.ultimaCompraPrecio * 1.1001).toFixed(2);
+            document.getElementById('tipoCambio').value = objetivo;
+            evaluarConsulta();
+        }
+    }
+
+    function navegarSeccion(idSeccion, btnNav) {
+        document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+        btnNav.classList.add('active');
+        const el = document.getElementById(idSeccion);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function exportarSQLite() {
+        if (!db) return;
+        const data = db.export();
+        const blob = new Blob([data], { type: 'application/x-sqlite3' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `libro_cambiario_respaldo_${new Date().toISOString().slice(0, 10)}.sqlite`;
+        a.click();
+        URL.revokeObjectURL(url);
+        mostrarToast('Respaldo .SQLITE descargado.');
+    }
+
+    function importarSQLite(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = async function() {
+            try {
+                const uInt8Array = new Uint8Array(reader.result);
+                const nuevaDB = new SQL.Database(uInt8Array);
+                nuevaDB.exec('SELECT COUNT(*) FROM transacciones');
+                db = nuevaDB;
+                asegurarEsquemaSQLite();
+                await persistirSQLiteEnIDB();
+                recalcularEstadoDesdeDB();
+                evaluarConsulta();
+                mostrarToast('Base de datos .SQLITE restaurada con éxito.');
+            } catch (err) {
+                mostrarToast('Archivo .SQLITE inválido o corrupto: ' + err.message, true);
+            } finally {
+                event.target.value = '';
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function exportarCSV() {
+        if (estado.transacciones.length === 0) {
+            mostrarToast('No hay registros efectivos para exportar.', true);
+            return;
+        }
+        const encabezados = ['Fecha_Hora', 'Tipo', 'Cantidad_USD', 'Valor_Cambio', 'Monto_Local', 'Margen_Pct', 'Utilidad_Generada', 'Balance_Capital', 'Nota'];
+        const filas = estado.transacciones.map(t => [
+            `"${t.fechaHora}"`,
+            t.tipo,
+            t.usd.toFixed(2),
+            t.cambio.toFixed(2),
+            t.montoLocal.toFixed(2),
+            t.margenPct.toFixed(2),
+            t.utilidad.toFixed(2),
+            t.balanceCapital.toFixed(2),
+            `"${(t.nota || '').replace(/"/g, '""')}"`
+        ].join(','));
+
+        const csvContenido = [encabezados.join(','), ...filas].join('\n');
+        const blob = new Blob([csvContenido], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const enlace = document.createElement('a');
+        enlace.href = url;
+        enlace.download = `libro_diario_cambiario_${new Date().toISOString().slice(0, 10)}.csv`;
+        enlace.click();
+        URL.revokeObjectURL(url);
+    }
+
+    async function reiniciarSistema() {
+        if (!confirm('¿Seguro que desea vaciar la base SQLite y reiniciar el capital a cero?')) return;
+        db.run('DELETE FROM transacciones; DELETE FROM sqlite_sequence WHERE name="transacciones";');
+        await persistirSQLiteEnIDB();
+        recalcularEstadoDesdeDB();
+        seleccionarTipo('COMPRA');
+        mostrarToast('Base SQLite reiniciada a cero.');
+    }
+
+    function formatearNumeroAR(valor) {
+        if (!valor || isNaN(valor)) return '—';
+        return Number(valor).toLocaleString('es-AR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
+    function formatearMoneda(valor) {
+        return '$ ' + Number(valor).toLocaleString('es-AR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        });
+    }
+
+    function formatearFechaHora(dateObj) {
+        return dateObj.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+            ' ' + dateObj.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function formatearFechaApi(isoStr) {
+        if (!isoStr) return formatearFechaHora(new Date());
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return isoStr;
+        const dd = String(d.getDate()).padStart(2, '0');
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const yyyy = d.getFullYear();
+        const hh = String(d.getHours()).padStart(2, '0');
+        const min = String(d.getMinutes()).padStart(2, '0');
+        return `${dd}-${mm}-${yyyy} ${hh}:${min}`;
+    }
+
+    function escapeHTML(str) {
+        if (!str) return '';
+        return String(str).replace(/[&<>"']/g, m => ({
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#39;'
+        }[m]));
+    }
+
+    function actualizarBadgeDB(texto) {
+        const el = document.getElementById('dbStatusText');
+        if (el) el.textContent = texto;
+    }
+
+    function mostrarToast(mensaje, esError = false) {
+        const toast = document.getElementById('toastNotificacion');
+        toast.textContent = mensaje;
+        toast.style.borderLeftColor = esError ? 'var(--accent-red)' : 'var(--wa-green)';
+        toast.style.display = 'block';
+        clearTimeout(toast._timer);
+        toast._timer = setTimeout(() => { toast.style.display = 'none'; }, 3200);
+    }
+
+    window.addEventListener('DOMContentLoaded', inicializarSistema);
+</script>
+
+</body>
+</html>
